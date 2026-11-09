@@ -742,7 +742,7 @@ class MainWindow(QMainWindow):
 
         # Scene UI Controls
         self.scenes_list.currentRowChanged.connect(self._on_scene_selection_changed)
-        self.add_scene_btn.clicked.connect(self._add_scene_dialog)
+        self.add_scene_btn.clicked.connect(self._add_new_scene)
         self.remove_scene_btn.clicked.connect(self._remove_current_scene)
 
         # Sources UI Controls
@@ -972,6 +972,7 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem(name)
             item.setIcon(get_icon("film", 14))
             item.setData(Qt.UserRole, name)
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             self.scenes_list.addItem(item)
             if name == self.scene_manager.active_scene_name:
                 self.scenes_list.setCurrentItem(item)
@@ -990,17 +991,11 @@ class MainWindow(QMainWindow):
         self._refresh_sources_list()
         self._schedule_cache_save()
 
-    def _add_scene_dialog(self):
-        name, ok = QInputDialog.getText(
-            self,
-            "Add Scene",
-            "Scene Name:",
-            text=f"Scene {len(self.scene_manager.scenes) + 1}",
-        )
-        if ok and name.strip():
-            self.scene_manager.create_scene(name.strip())
-            self.scene_manager.set_active_scene(name.strip())
-            self._schedule_cache_save()
+    def _add_new_scene(self):
+        """Immediately adds the next sequential scene (e.g. Scene 2 directly below Scene 1) without dialogue."""
+        new_scene = self.scene_manager.create_scene()
+        self.scene_manager.set_active_scene(new_scene.name)
+        self._schedule_cache_save()
 
     def _remove_current_scene(self):
         if len(self.scene_manager.scenes) <= 1:

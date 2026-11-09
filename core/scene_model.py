@@ -149,9 +149,35 @@ class SceneManager(QObject):
             return self.scenes[self.active_scene_name]
         return None
 
-    def create_scene(self, name: str) -> Scene:
-        """Create a new scene."""
-        if name in self.scenes:
+    def get_next_scene_name(self) -> str:
+        """Finds the lowest missing positive index starting from 1 (e.g. Scene 1, Scene 2, ...)."""
+        import re
+        used_indices = set()
+        for name in self.scenes.keys():
+            m = re.match(r"^Scene\s*(\d+)$", name, re.IGNORECASE)
+            if m:
+                used_indices.add(int(m.group(1)))
+
+        idx = 1
+        while idx in used_indices:
+            idx += 1
+        return f"Scene {idx}"
+
+    def _sort_scenes(self):
+        """Maintains natural ordering so Scene 2 is always placed directly below Scene 1."""
+        import re
+        def natural_key(name: str):
+            return [int(text) if text.isdigit() else text.lower() for text in re.split(r'(\d+)', name)]
+
+        sorted_scenes = dict(sorted(self.scenes.items(), key=lambda kv: natural_key(kv[0])))
+        self.scenes.clear()
+        self.scenes.update(sorted_scenes)
+
+    def create_scene(self, name: Optional[str] = None) -> Scene:
+        """Create a new scene. If name is omitted, automatically assigns the next sequential missing name."""
+        if not name or not str(name).strip():
+            name = self.get_next_scene_name()
+        elif name in self.scenes:
             idx = 2
             while f"{name} {idx}" in self.scenes:
                 idx += 1
@@ -159,6 +185,8 @@ class SceneManager(QObject):
 
         scene = Scene(name, self)
         self.scenes[name] = scene
+        self._sort_scenes()
+
         if not self.active_scene_name:
             self.set_active_scene(name)
 
