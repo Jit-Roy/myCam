@@ -1542,6 +1542,23 @@ class MainWindow(QMainWindow):
         else:
             self._set_aspect_ratio("16:9")
 
+    def _get_vcam_stream_resolution(self) -> (int, int):
+        """
+        Determines the output broadcast stream dimensions.
+        Standard 16:9 streams (1280x720 or 1920x1080) ensure 100% compatibility with
+        WebRTC browsers (Chrome/Edge/OmeTV/Zoom/Meet) without triggering 'No input devices detected'
+        or non-proportional stretching. Non-16:9 canvas feeds (1:1 square, 9:16 vertical)
+        are cleanly letterboxed/pillarboxed inside the stream with exact aspect ratio preservation.
+        """
+        aspect_key = getattr(self, "current_aspect_ratio", "16:9")
+        if aspect_key == "16:9":
+            return self.target_res
+
+        cw, ch = self.target_res
+        if max(cw, ch) >= 1080:
+            return (1920, 1080)
+        return (1280, 720)
+
     def _on_res_fps_changed(self):
         res_idx = self.res_combo.currentIndex()
         if res_idx < 0:
@@ -1560,8 +1577,9 @@ class MainWindow(QMainWindow):
 
         self.canvas_widget.set_canvas_resolution(self.target_res[0], self.target_res[1])
 
-        # Synchronize DirectShow config file
-        sync_vcam_config(self.target_res[0], self.target_res[1], self.target_fps)
+        # Synchronize DirectShow config file with broadcast-compatible dimensions
+        stream_w, stream_h = self._get_vcam_stream_resolution()
+        sync_vcam_config(stream_w, stream_h, self.target_fps)
 
         if self.is_vcam_running:
             self._stop_vcam()
@@ -1575,9 +1593,9 @@ class MainWindow(QMainWindow):
             self._start_vcam()
 
     def _start_vcam(self):
-        w, h = self.target_res
+        stream_w, stream_h = self._get_vcam_stream_resolution()
         fps = self.target_fps
-        self.vcam_writer = DecoyVirtualCamWriter(width=w, height=h, fps=fps)
+        self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=fps)
 
         if self.vcam_writer.start():
             self.is_vcam_running = True
@@ -1592,7 +1610,11 @@ class MainWindow(QMainWindow):
             self.status_badge.style().unpolish(self.status_badge)
             self.status_badge.style().polish(self.status_badge)
 
-            self.canvas_widget.set_live_status(True, f"{w}x{h} @ {fps}fps")
+            cw, ch = self.target_res
+            if (cw, ch) != (stream_w, stream_h):
+                self.canvas_widget.set_live_status(True, f"{cw}x{ch} [Fit {stream_w}x{stream_h}] @ {fps}fps")
+            else:
+                self.canvas_widget.set_live_status(True, f"{cw}x{ch} @ {fps}fps")
             self.res_combo.setEnabled(False)
             self.fps_combo.setEnabled(False)
             if hasattr(self, "aspect_combo"):

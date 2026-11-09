@@ -101,6 +101,29 @@ def sync_vcam_config(width: int, height: int, fps: int = 30):
         print(f"[VirtualCam] Failed to sync config file: {e}")
 
 
+def fit_image_to_canvas(img: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
+    """
+    Proportionally fit an image of arbitrary aspect ratio (e.g. 1:1 square, 9:16 portrait)
+    into the target virtual camera dimensions (e.g. 1280x720) with clean black letterbox/pillarbox bars.
+    Guarantees no squashing, stretching, or geometric distortion.
+    """
+    h, w = img.shape[:2]
+    if w == target_w and h == target_h:
+        return img
+
+    scale = min(target_w / max(1, w), target_h / max(1, h))
+    new_w = max(2, (int(round(w * scale)) // 2) * 2)
+    new_h = max(2, (int(round(h * scale)) // 2) * 2)
+
+    resized = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+
+    canvas = np.zeros((target_h, target_w, 3), dtype=np.uint8)
+    x_off = max(0, (target_w - new_w) // 2)
+    y_off = max(0, (target_h - new_h) // 2)
+    canvas[y_off : y_off + new_h, x_off : x_off + new_w] = resized
+    return canvas
+
+
 def bgr_to_nv12(bgr: np.ndarray) -> bytes:
     """Convert BGR uint8 image to NV12 byte stream."""
     h, w = bgr.shape[:2]
@@ -233,11 +256,11 @@ class DecoyVirtualCamWriter:
             header = (ctypes.c_uint32 * (self.total_size // 4)).from_address(self.p_buf)
             header[0] = 0  # write_counter
             header[1] = 0  # read_counter
-            header[2] = 2  # state: 2 = active
+            header[2] = 1  # state: 1 = starting (SHARED_QUEUE_STATE_STARTING)
             header[3] = self.offset0
             header[4] = self.offset1
             header[5] = self.offset2
-            header[6] = 0
+            header[6] = 0  # type = SHARED_QUEUE_TYPE_VIDEO
             header[7] = self.width  # width at 0x1c
             header[8] = self.height  # height at 0x20
             header[9] = 0
@@ -271,9 +294,7 @@ class DecoyVirtualCamWriter:
 
             h, w = bgr_image.shape[:2]
             if w != self.width or h != self.height:
-                bgr_image = cv2.resize(
-                    bgr_image, (self.width, self.height), interpolation=cv2.INTER_LINEAR
-                )
+                bgr_image = fit_image_to_canvas(bgr_image, self.width, self.height)
 
             nv12_bytes = bgr_to_nv12(bgr_image)
             buf_idx = self.write_counter % 3
@@ -287,6 +308,8 @@ class DecoyVirtualCamWriter:
             header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
             header[0] = self.write_counter
             header[1] = self.write_counter
+            if header[2] != 2:
+                header[2] = 2  # state: 2 = active (SHARED_QUEUE_STATE_READY)
 
     def stop(self):
         """Signal stop (state = 3), flush, wait for consumers to unmap, and close handle."""
