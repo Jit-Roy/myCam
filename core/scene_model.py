@@ -173,7 +173,7 @@ class SceneManager(QObject):
         self.scenes.clear()
         self.scenes.update(sorted_scenes)
 
-    def create_scene(self, name: Optional[str] = None) -> Scene:
+    def create_scene(self, name: Optional[str] = None, set_active: bool = False) -> Scene:
         """Create a new scene. If name is omitted, automatically assigns the next sequential missing name."""
         if not name or not str(name).strip():
             name = self.get_next_scene_name()
@@ -187,7 +187,7 @@ class SceneManager(QObject):
         self.scenes[name] = scene
         self._sort_scenes()
 
-        if not self.active_scene_name:
+        if set_active or not self.active_scene_name:
             self.set_active_scene(name)
 
         self.scenes_list_changed.emit()

@@ -134,6 +134,7 @@ class AppCacheManager:
             "fps": window.fps_combo.currentText(),
             "audio_device_desc": window.audio_device_combo.currentText(),
             "repeat_loop": bool(window.loop_checkbox.isChecked()),
+            "is_all_playing": bool(getattr(window, "is_all_playing", True)),
         }
 
         # 3. Scene Collection & Layers
@@ -212,6 +213,11 @@ class AppCacheManager:
         if "repeat_loop" in settings:
             window.loop_checkbox.setChecked(bool(settings["repeat_loop"]))
 
+        # 6. Global Play/Pause State
+        if "is_all_playing" in settings:
+            window.is_all_playing = bool(settings["is_all_playing"])
+            window._sync_play_buttons(window.is_all_playing)
+
     def restore_scenes(self, window, state: Dict[str, Any]):
         """
         Reconstructs all scenes and their layered media items with exact transforms.
@@ -270,6 +276,15 @@ class AppCacheManager:
                 item.locked = bool(it_data.get("locked", False))
                 item.is_looping = bool(it_data.get("is_looping", True))
                 item.set_loop(item.is_looping)
+
+                # Restore playback state and position
+                item_is_playing = bool(it_data.get("is_playing", window.is_all_playing))
+                item.set_playing(item_is_playing)
+                saved_time_ms = int(it_data.get("time_ms", 0))
+                if saved_time_ms > 0 and item.item_type == "video":
+                    item.seek_ms(saved_time_ms)
+                    if not item_is_playing:
+                        item.set_playing(False)
 
                 if current_audio_dev:
                     item.set_audio_device(current_audio_dev)

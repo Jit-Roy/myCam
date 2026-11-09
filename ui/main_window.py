@@ -209,6 +209,7 @@ class MainWindow(QMainWindow):
         icon_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
+        self._apply_win32_taskbar_icon()
 
         # Core State
         self.target_res = (1280, 720)
@@ -255,6 +256,10 @@ class MainWindow(QMainWindow):
         if not self.scene_manager.scenes:
             self.scene_manager.create_scene("Scene 1")
             self.scene_manager.set_active_scene("Scene 1")
+
+        # Sync media controls and toolbar with restored playback timestamp & state
+        self._update_media_bar()
+        self._sync_play_buttons(self.is_all_playing)
 
     def _save_cached_state(self):
         """Persists current studio session state to disk."""
@@ -913,6 +918,7 @@ class MainWindow(QMainWindow):
             video_item.seek_ms(val)
             dur = video_item.get_duration_ms()
             self.time_label.setText(f"{self._format_time(val)} / {self._format_time(dur)}")
+        self._schedule_cache_save()
 
     def _step_video_ms(self, delta_ms: int):
         video_item = self._get_active_video_item()
@@ -923,6 +929,7 @@ class MainWindow(QMainWindow):
             video_item.seek_ms(new_pos)
             self.seek_slider.setValue(new_pos)
             self.time_label.setText(f"{self._format_time(new_pos)} / {self._format_time(dur)}")
+        self._schedule_cache_save()
 
     def _restart_active_video(self):
         video_item = self._get_active_video_item()
@@ -933,6 +940,7 @@ class MainWindow(QMainWindow):
             self.time_label.setText(f"00:00:00 / {self._format_time(dur)}")
             self.is_all_playing = True
             self._sync_play_buttons(True)
+        self._schedule_cache_save()
 
     def _sync_play_buttons(self, is_playing: bool):
         if is_playing:
@@ -954,6 +962,7 @@ class MainWindow(QMainWindow):
                     item.set_playing(self.is_all_playing)
 
         self._sync_play_buttons(self.is_all_playing)
+        self._schedule_cache_save()
 
     def _on_loop_toggled(self, loop: bool):
         scene = self.scene_manager.active_scene
@@ -989,12 +998,27 @@ class MainWindow(QMainWindow):
         scene = self.scene_manager.active_scene
         self.canvas_widget.set_scene(scene)
         self._refresh_sources_list()
+        # Synchronize scenes_list highlighting with active scene
+        self.scenes_list.blockSignals(True)
+        for i in range(self.scenes_list.count()):
+            item = self.scenes_list.item(i)
+            if item and item.data(Qt.UserRole) == name:
+                self.scenes_list.setCurrentItem(item)
+                break
+        self.scenes_list.blockSignals(False)
+        self._update_media_bar()
         self._schedule_cache_save()
 
     def _add_new_scene(self):
         """Immediately adds the next sequential scene (e.g. Scene 2 directly below Scene 1) without dialogue."""
-        new_scene = self.scene_manager.create_scene()
+        new_scene = self.scene_manager.create_scene(set_active=True)
         self.scene_manager.set_active_scene(new_scene.name)
+        # Ensure new scene is visually selected in the list
+        for i in range(self.scenes_list.count()):
+            item = self.scenes_list.item(i)
+            if item and item.data(Qt.UserRole) == new_scene.name:
+                self.scenes_list.setCurrentItem(item)
+                break
         self._schedule_cache_save()
 
     def _remove_current_scene(self):
@@ -1457,9 +1481,26 @@ class MainWindow(QMainWindow):
 
             hwnd = int(self.winId())
 
+            user32.LoadImageW.restype = wintypes.HANDLE
+            user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+            user32.SendMessageW.restype = wintypes.LPARAM
+
             # Load full-resolution icon without LR_DEFAULTSIZE so Windows Taskbar renders it large, bold and sharp
             hicon_big = user32.LoadImageW(None, ico_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE)
             hicon_small = user32.LoadImageW(None, ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+
+            GCLP_HICON = -14
+            GCLP_HICONSM = -34
+
+            SetClassLongPtr = getattr(user32, "SetClassLongPtrW", getattr(user32, "SetClassLongW", None))
+            if SetClassLongPtr:
+                SetClassLongPtr.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+                SetClassLongPtr.restype = ctypes.c_void_p
+                if hicon_big:
+                    SetClassLongPtr(hwnd, GCLP_HICON, hicon_big)
+                if hicon_small:
+                    SetClassLongPtr(hwnd, GCLP_HICONSM, hicon_small)
 
             if hicon_big:
                 user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)

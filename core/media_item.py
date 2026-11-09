@@ -129,7 +129,8 @@ class MediaItem(QObject):
                 self.player.setAudioOutput(self.audio_output)
                 self.player.setSource(QUrl.fromLocalFile(os.path.abspath(self.file_path)))
                 self.player.setLoops(QMediaPlayer.Loops.Infinite)
-                self.player.play()
+                if self.is_playing:
+                    self.player.play()
             except Exception as e:
                 print(f"[MediaItem] Audio init notice for {self.name}: {e}")
 
@@ -225,6 +226,8 @@ class MediaItem(QObject):
         if self.player:
             try:
                 self.player.setPosition(time_ms)
+                if not self.is_playing:
+                    self.player.pause()
             except Exception:
                 pass
 
@@ -294,4 +297,6 @@ class MediaItem(QObject):
             "visible": bool(getattr(self, "visible", True)),
             "locked": bool(getattr(self, "locked", False)),
             "is_looping": bool(getattr(self, "is_looping", True)),
+            "is_playing": bool(getattr(self, "is_playing", True)),
+            "time_ms": int(self.get_time_ms() if self.item_type == "video" else 0),
         }

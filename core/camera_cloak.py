@@ -100,6 +100,10 @@ class CameraCloak:
 
         clean_name = name.strip()
 
+        # Check if already registered with this exact name to avoid redundant registry I/O & OS broadcast
+        if clean_name == CameraCloak.get_current_name():
+            return True
+
         try:
             # 1. Clean up any rogue shadow CLSID root keys in HKCU that break COM loading
             for p in [
@@ -225,8 +229,6 @@ class CameraCloak:
             target_name = "HD Pro Webcam C920"
             CameraCloak.set_name(target_name)
             print(f"[CameraCloak] Auto-cloaked virtual camera as '{target_name}' on startup.")
-        else:
-            CameraCloak.set_name(current)
 
 
 class CameraCloakDialog(QDialog):
