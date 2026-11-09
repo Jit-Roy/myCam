@@ -22,6 +22,8 @@ Protocol Details:
 - Buffer Frame Start: offset + 0x20 (first 0x20 bytes reserved for frame header/timestamp)
 """
 
+import os
+import time
 import ctypes
 from ctypes import wintypes
 import threading
@@ -54,11 +56,31 @@ kernel32.MapViewOfFile.argtypes = [
 ]
 kernel32.MapViewOfFile.restype = ctypes.c_void_p
 
+kernel32.FlushViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+kernel32.FlushViewOfFile.restype = wintypes.BOOL
+
 kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
 kernel32.UnmapViewOfFile.restype = wintypes.BOOL
 
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
+
+
+def sync_vcam_config(width: int, height: int, fps: int = 30):
+    """
+    Sync format config file %APPDATA%\\obs-virtualcam.txt used by
+    obs-virtualcam-module64.dll to discover pin resolution and interval.
+    Format contract reversed from FUN_180002610: "%ux%ux%llu\\n".
+    """
+    try:
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            cfg_path = os.path.join(appdata, "obs-virtualcam.txt")
+            interval = 10_000_000 // max(1, fps)
+            with open(cfg_path, "w", encoding="ascii") as f:
+                f.write(f"{width}x{height}x{interval}\n")
+    except Exception as e:
+        print(f"[VirtualCam] Failed to sync config file: {e}")
 
 
 def bgr_to_nv12(bgr: np.ndarray) -> bytes:
@@ -90,7 +112,7 @@ class DecoyVirtualCamWriter:
         self.width = (width // 2) * 2
         self.height = (height // 2) * 2
         self.fps = fps
-        self.interval = 10_000_000 // fps  # 100ns units
+        self.interval = 10_000_000 // max(1, fps)  # 100ns units
 
         self.frame_size = self.width * self.height * 3 // 2
         # Alignments reversed from win-dshow.dll FUN_18000e260:
@@ -108,12 +130,16 @@ class DecoyVirtualCamWriter:
         self._lock = threading.Lock()
 
     def start(self) -> bool:
-        """Create named shared memory mapping and initialize header."""
+        """Create named shared memory mapping and initialize header with synchronization."""
         with self._lock:
             if self.is_active:
                 return True
 
-            self.h_map = kernel32.CreateFileMappingW(
+            # Synchronize DirectShow filter config file before starting
+            sync_vcam_config(self.width, self.height, self.fps)
+
+            # Defensive cleanup if another handle/mapping already exists
+            h_map = kernel32.CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
                 None,
                 PAGE_READWRITE,
@@ -121,6 +147,33 @@ class DecoyVirtualCamWriter:
                 self.total_size,
                 "OBSVirtualCamVideo",
             )
+            ERROR_ALREADY_EXISTS = 183
+            if ctypes.GetLastError() == ERROR_ALREADY_EXISTS and h_map:
+                # Existing mapping was held open by a reader or stale process.
+                # Signal stop (state=3) and allow 100ms for reader to unmap before creating fresh mapping.
+                p_temp = kernel32.MapViewOfFile(h_map, FILE_MAP_ALL_ACCESS, 0, 0, 0)
+                if p_temp:
+                    try:
+                        hdr = (ctypes.c_uint32 * 3).from_address(p_temp)
+                        hdr[2] = 3
+                        kernel32.FlushViewOfFile(p_temp, 0)
+                    except Exception:
+                        pass
+                    time.sleep(0.10)
+                    kernel32.UnmapViewOfFile(p_temp)
+                kernel32.CloseHandle(h_map)
+                time.sleep(0.02)
+                # Re-attempt clean creation
+                h_map = kernel32.CreateFileMappingW(
+                    INVALID_HANDLE_VALUE,
+                    None,
+                    PAGE_READWRITE,
+                    0,
+                    self.total_size,
+                    "OBSVirtualCamVideo",
+                )
+
+            self.h_map = h_map
             if not self.h_map:
                 print(f"[VirtualCam] Failed to create file mapping. Error: {ctypes.GetLastError()}")
                 return False
@@ -151,6 +204,7 @@ class DecoyVirtualCamWriter:
             header[9] = 0
             header[10] = self.interval & 0xFFFFFFFF  # interval low at 0x28
             header[11] = (self.interval >> 32) & 0xFFFFFFFF  # interval high at 0x2c
+            kernel32.FlushViewOfFile(self.p_buf, 0x30)
 
             # Initialize all 3 triple buffers with pure black NV12 (Y=0, UV=128)
             # In NV12, all zeros decodes as green. UV=128 decodes as pure black.
@@ -196,7 +250,7 @@ class DecoyVirtualCamWriter:
             header[1] = self.write_counter
 
     def stop(self):
-        """Signal stop (state = 3), unmap view, and close handle."""
+        """Signal stop (state = 3), flush, wait for consumers to unmap, and close handle."""
         with self._lock:
             if not self.is_active:
                 return
@@ -204,8 +258,14 @@ class DecoyVirtualCamWriter:
             self.is_active = False
 
             if self.p_buf:
-                header = (ctypes.c_uint32 * 3).from_address(self.p_buf)
-                header[2] = 3  # state = 3 (stopped)
+                try:
+                    header = (ctypes.c_uint32 * 3).from_address(self.p_buf)
+                    header[2] = 3  # state = 3 (stopped)
+                    kernel32.FlushViewOfFile(self.p_buf, 0x10)
+                except Exception:
+                    pass
+                # Give attached DirectShow consumer thread (33ms interval) time to detect state 3 and unmap
+                time.sleep(0.10)
                 kernel32.UnmapViewOfFile(self.p_buf)
                 self.p_buf = None
 
@@ -213,7 +273,7 @@ class DecoyVirtualCamWriter:
                 kernel32.CloseHandle(self.h_map)
                 self.h_map = None
 
-            print("[VirtualCam] Stopped and unmapped shared memory.")
+            print("[VirtualCam] Stopped and unmapped shared memory cleanly.")
 
 
 # Backward compatibility alias

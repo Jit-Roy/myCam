@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
-from core.virtualcam_ipc import DecoyVirtualCamWriter
+from core.virtualcam_ipc import DecoyVirtualCamWriter, sync_vcam_config
 from core.media_item import MediaItem
 from core.scene_model import Scene, SceneManager
 from core.media_source import MediaSource
@@ -261,6 +261,9 @@ class MainWindow(QMainWindow):
         # Sync media controls and toolbar with restored playback timestamp & state
         self._update_media_bar()
         self._sync_play_buttons(self.is_all_playing)
+
+        # Synchronize virtual camera DirectShow resolution config with restored settings
+        sync_vcam_config(self.target_res[0], self.target_res[1], self.target_fps)
 
     def _save_cached_state(self):
         """Persists current studio session state to disk."""
@@ -1526,6 +1529,9 @@ class MainWindow(QMainWindow):
 
         self.canvas_widget.set_canvas_resolution(self.target_res[0], self.target_res[1])
 
+        # Synchronize DirectShow config file
+        sync_vcam_config(self.target_res[0], self.target_res[1], self.target_fps)
+
         if self.is_vcam_running:
             self._stop_vcam()
             self._start_vcam()
@@ -1558,6 +1564,8 @@ class MainWindow(QMainWindow):
             self.canvas_widget.set_live_status(True, f"{w}x{h} @ {fps}fps")
             self.res_combo.setEnabled(False)
             self.fps_combo.setEnabled(False)
+            self.btn_orient_landscape.setEnabled(False)
+            self.btn_orient_portrait.setEnabled(False)
 
     def _stop_vcam(self):
         if self.vcam_writer:
@@ -1579,6 +1587,8 @@ class MainWindow(QMainWindow):
         self.canvas_widget.set_live_status(False, "OFFLINE")
         self.res_combo.setEnabled(True)
         self.fps_combo.setEnabled(True)
+        self.btn_orient_landscape.setEnabled(True)
+        self.btn_orient_portrait.setEnabled(True)
 
     # ---------------- Audio Setup ----------------
 
