@@ -252,8 +252,9 @@ class AppCacheManager:
                 if not file_path:
                     continue
 
-                item_name = it_data.get("name", os.path.basename(file_path))
                 item_type = it_data.get("item_type", "photo")
+                default_name = file_path if item_type == "browser" else os.path.basename(file_path)
+                item_name = it_data.get("name", default_name)
 
                 item = MediaItem(
                     name=item_name,
@@ -262,6 +263,9 @@ class AppCacheManager:
                     canvas_w=cw,
                     canvas_h=ch,
                     parent=window,
+                    browser_w=int(it_data.get("browser_w", 1280)),
+                    browser_h=int(it_data.get("browser_h", 720)),
+                    custom_css=str(it_data.get("custom_css", "")),
                 )
 
                 # Restore exact transform properties

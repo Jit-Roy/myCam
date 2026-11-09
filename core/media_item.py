@@ -10,7 +10,7 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from PySide6.QtCore import QObject, Signal, QRectF, QPointF, QUrl
+from PySide6.QtCore import Qt, QObject, Signal, QRectF, QPointF, QUrl
 from PySide6.QtGui import QImage, QTransform
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
@@ -20,11 +20,25 @@ class MediaItem(QObject):
 
     frame_updated = Signal()
 
-    def __init__(self, name: str, file_path: str, item_type: str, canvas_w: int = 1280, canvas_h: int = 720, parent=None):
+    def __init__(
+        self,
+        name: str,
+        file_path: str,
+        item_type: str,
+        canvas_w: int = 1280,
+        canvas_h: int = 720,
+        parent=None,
+        browser_w: int = 1280,
+        browser_h: int = 720,
+        custom_css: str = "",
+    ):
         super().__init__(parent)
         self.name = name
         self.file_path = file_path
-        self.item_type = item_type  # "photo" or "video"
+        self.item_type = item_type  # "photo", "video", or "browser"
+        self.browser_w: int = browser_w
+        self.browser_h: int = browser_h
+        self.custom_css: str = custom_css
 
         # Transform attributes
         self.pos_x: float = 0.0
@@ -53,6 +67,11 @@ class MediaItem(QObject):
         # Audio playback for video
         self.audio_output: Optional[QAudioOutput] = None
         self.player: Optional[QMediaPlayer] = None
+
+        # Browser specifics
+        self.interact_dialog = None
+        self.web_view = None
+        self._last_browser_grab: float = 0.0
 
         self._load_media(canvas_w, canvas_h)
 
@@ -133,6 +152,42 @@ class MediaItem(QObject):
                     self.player.play()
             except Exception as e:
                 print(f"[MediaItem] Audio init notice for {self.name}: {e}")
+
+        elif self.item_type == "browser":
+            try:
+                from ui.browser_dialog import BrowserInteractDialog, DEFAULT_CSS
+            except ImportError:
+                from browser_dialog import BrowserInteractDialog, DEFAULT_CSS
+
+            if not self.custom_css:
+                self.custom_css = DEFAULT_CSS
+
+            self.native_width = self.browser_w
+            self.native_height = self.browser_h
+
+            scale = min((canvas_w * 0.7) / self.native_width, (canvas_h * 0.7) / self.native_height, 1.0)
+            self.width = self.native_width * scale
+            self.height = self.native_height * scale
+            self.pos_x = (canvas_w - self.width) / 2.0
+            self.pos_y = (canvas_h - self.height) / 2.0
+
+            from PySide6.QtWidgets import QWidget
+            parent_widget = self.parent() if isinstance(self.parent(), QWidget) else None
+            self.interact_dialog = BrowserInteractDialog(
+                name=self.name,
+                url=self.file_path,
+                width=self.native_width,
+                height=self.native_height,
+                parent=parent_widget,
+            )
+            self.web_view = self.interact_dialog.web_view
+            self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
+            self.web_view.page().setBackgroundColor(Qt.transparent)
+            self.web_view.loadFinished.connect(self._on_browser_load_finished)
+
+            # Initialize initial transparent frame
+            self.current_qimage = QImage(self.native_width, self.native_height, QImage.Format.Format_ARGB32_Premultiplied)
+            self.current_qimage.fill(Qt.transparent)
 
     def update_frame(self):
         """Called by ticker to advance video frame."""
@@ -256,15 +311,96 @@ class MediaItem(QObject):
         """Mute / Unmute audio."""
         if self.audio_output:
             self.audio_output.setMuted(muted)
+        if self.web_view and hasattr(self.web_view.page(), "setAudioMuted"):
+            self.web_view.page().setAudioMuted(muted)
+
+    def _inject_custom_css(self):
+        """Injects custom CSS (e.g. transparent background) into the loaded web document."""
+        if not self.web_view or not self.custom_css:
+            return
+        import json
+        escaped_css = json.dumps(self.custom_css)
+        js = f"""
+        (function() {{
+            var style = document.getElementById('decoy-custom-css');
+            if (!style) {{
+                style = document.createElement('style');
+                style.id = 'decoy-custom-css';
+                (document.head || document.documentElement).appendChild(style);
+            }}
+            style.textContent = {escaped_css};
+        }})();
+        """
+        self.web_view.page().runJavaScript(js)
+
+    def _on_browser_load_finished(self, ok: bool):
+        if self.custom_css:
+            self._inject_custom_css()
+        self._last_browser_grab = 0.0
+        self.update_browser_frame()
+
+    def update_browser_frame(self):
+        """Grabs the offscreen Chromium rendered frame with alpha transparency."""
+        if self.item_type != "browser" or not self.web_view:
+            return
+
+        import time
+        now = time.time()
+        # Cap browser frame grabs to ~25 fps (40 ms) to preserve studio performance
+        if now - self._last_browser_grab < 0.04:
+            return
+        self._last_browser_grab = now
+
+        try:
+            pix = self.web_view.grab()
+            if not pix.isNull():
+                self.current_qimage = pix.toImage()
+                self.frame_updated.emit()
+        except Exception as e:
+            print(f"[MediaItem] Browser frame grab error: {e}")
+
+    def open_interact_window(self):
+        """Opens OBS-style live interaction window for clicking and typing on the webpage."""
+        if self.interact_dialog:
+            self.interact_dialog.show()
+            self.interact_dialog.raise_()
+            self.interact_dialog.activateWindow()
+
+    def update_browser_settings(self, url: str, w: int, h: int, custom_css: str):
+        """Updates browser URL, dimensions, and custom CSS dynamically."""
+        self.file_path = url
+        self.browser_w = w
+        self.browser_h = h
+        self.native_width = w
+        self.native_height = h
+        self.custom_css = custom_css
+
+        if self.web_view:
+            self.web_view.resize(w, h)
+            self.web_view.setUrl(QUrl(url))
+        if self.interact_dialog:
+            self.interact_dialog.addr_bar.setText(url)
+            self.interact_dialog.resize(max(400, min(1280, w)), max(300, min(800, h)))
+
+        self._last_browser_grab = 0.0
+        self.frame_updated.emit()
 
     def close(self):
-        """Clean up video and audio handles."""
+        """Clean up video, audio, and browser handles."""
         if self.cap:
             self.cap.release()
             self.cap = None
         if self.player:
             self.player.stop()
             self.player = None
+        if self.interact_dialog:
+            try:
+                self.interact_dialog.close()
+                self.interact_dialog.deleteLater()
+            except Exception:
+                pass
+            self.interact_dialog = None
+            self.web_view = None
 
     def get_bounding_rect(self) -> QRectF:
         """Returns unrotated bounding rect in canvas space."""
@@ -299,4 +435,7 @@ class MediaItem(QObject):
             "is_looping": bool(getattr(self, "is_looping", True)),
             "is_playing": bool(getattr(self, "is_playing", True)),
             "time_ms": int(self.get_time_ms() if self.item_type == "video" else 0),
+            "browser_w": int(getattr(self, "browser_w", 1280)),
+            "browser_h": int(getattr(self, "browser_h", 720)),
+            "custom_css": str(getattr(self, "custom_css", "")),
         }

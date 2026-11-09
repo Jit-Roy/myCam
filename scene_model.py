@@ -72,10 +72,12 @@ class Scene(QObject):
             self.scene_changed.emit()
 
     def update_all_videos(self):
-        """Advance frames for all active video items."""
+        """Advance frames for all active video and browser items."""
         for item in self.items:
             if item.item_type == "video" and item.visible:
                 item.update_frame()
+            elif item.item_type == "browser" and item.visible:
+                item.update_browser_frame()
 
     def composite(self, canvas_w: int, canvas_h: int) -> (QImage, np.ndarray):
         """

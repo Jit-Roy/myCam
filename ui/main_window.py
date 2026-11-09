@@ -547,6 +547,13 @@ class MainWindow(QMainWindow):
         self.add_source_btn.setObjectName("miniBtn")
         sources_btn_row.addWidget(self.add_source_btn, stretch=1)
 
+        self.interact_btn = QPushButton()
+        self.interact_btn.setIcon(get_icon("interact", 14))
+        self.interact_btn.setObjectName("iconBtn")
+        self.interact_btn.setToolTip("Interact with Browser Source (OBS Live Window)")
+        self.interact_btn.setEnabled(False)
+        sources_btn_row.addWidget(self.interact_btn)
+
         self.remove_source_btn = QPushButton()
         self.remove_source_btn.setIcon(get_icon("trash", 14))
         self.remove_source_btn.setObjectName("iconBtn")
@@ -752,7 +759,9 @@ class MainWindow(QMainWindow):
 
         # Sources UI Controls
         self.sources_list.currentRowChanged.connect(self._on_source_selection_changed)
-        self.add_source_btn.clicked.connect(self._add_media_dialog)
+        self.sources_list.itemDoubleClicked.connect(self._on_source_item_double_clicked)
+        self.add_source_btn.clicked.connect(self._show_add_source_menu)
+        self.interact_btn.clicked.connect(self._on_interact_clicked)
         self.remove_source_btn.clicked.connect(self._remove_current_source)
         self.move_up_btn.clicked.connect(self._move_source_up)
         self.move_down_btn.clicked.connect(self._move_source_down)
@@ -1038,16 +1047,70 @@ class MainWindow(QMainWindow):
         scene = self.scene_manager.active_scene
         if scene:
             for item in reversed(scene.items):
-                icon_name = "image" if item.item_type == "photo" else "film"
+                if item.item_type == "browser":
+                    icon_name = "globe"
+                    prefix = "[Browser] "
+                elif item.item_type == "photo":
+                    icon_name = "image"
+                    prefix = ""
+                else:
+                    icon_name = "film"
+                    prefix = ""
                 vis_tag = "" if item.visible else " (Hidden)"
-                list_item = QListWidgetItem(f"{item.name}{vis_tag}")
+                list_item = QListWidgetItem(f"{prefix}{item.name}{vis_tag}")
                 list_item.setIcon(get_icon(icon_name, 14))
                 list_item.setData(Qt.UserRole, item)
                 self.sources_list.addItem(list_item)
                 if item == self.canvas_widget.selected_item:
                     self.sources_list.setCurrentItem(list_item)
 
+        sel = self.canvas_widget.selected_item
+        if hasattr(self, "interact_btn"):
+            self.interact_btn.setEnabled(bool(sel and sel.item_type == "browser"))
+
         self.sources_list.blockSignals(False)
+
+    def _on_source_item_double_clicked(self, list_item: QListWidgetItem):
+        if not list_item:
+            return
+        item = list_item.data(Qt.UserRole)
+        if item and item.item_type == "browser":
+            item.open_interact_window()
+
+    def _on_interact_clicked(self):
+        item = self.canvas_widget.selected_item
+        if item and item.item_type == "browser":
+            item.open_interact_window()
+
+    def _show_add_source_menu(self):
+        menu = QMenu(self)
+        menu.setStyleSheet("""
+            QMenu {
+                background-color: #0c0c0c;
+                border: 1px solid #222222;
+                border-radius: 4px;
+                padding: 4px 0px;
+                color: #ffffff;
+                font-family: "Times New Roman";
+                font-size: 11px;
+            }
+            QMenu::item {
+                padding: 6px 24px 6px 12px;
+                background-color: transparent;
+            }
+            QMenu::item:selected {
+                background-color: #1e1e1e;
+                color: #ffffff;
+            }
+        """)
+        act_file = menu.addAction(get_icon("plus", 12), "Media File (Photo / Video)...")
+        act_browser = menu.addAction(get_icon("globe", 12), "Browser Source (Website URL)...")
+
+        act_file.triggered.connect(self._add_media_dialog)
+        act_browser.triggered.connect(self._add_browser_dialog)
+
+        pos = self.add_source_btn.mapToGlobal(QPoint(0, self.add_source_btn.height()))
+        menu.exec(pos)
 
     def _on_source_selection_changed(self, row: int):
         if row >= 0:
@@ -1094,6 +1157,65 @@ class MainWindow(QMainWindow):
             self._refresh_sources_list()
             self._schedule_cache_save()
 
+    def _add_browser_dialog(self):
+        from ui.browser_dialog import BrowserPropertiesDialog
+        dlg = BrowserPropertiesDialog(parent=self)
+        if dlg.exec() == BrowserPropertiesDialog.Accepted:
+            vals = dlg.get_values()
+            url = vals["url"]
+            w = vals["width"]
+            h = vals["height"]
+            css = vals["custom_css"]
+
+            scene = self.scene_manager.active_scene
+            if scene:
+                from PySide6.QtCore import QUrl
+                qurl = QUrl(url)
+                host = qurl.host()
+                name = host if host else "Browser Source"
+
+                new_item = MediaItem(
+                    name=name,
+                    file_path=url,
+                    item_type="browser",
+                    canvas_w=self.target_res[0],
+                    canvas_h=self.target_res[1],
+                    parent=self,
+                    browser_w=w,
+                    browser_h=h,
+                    custom_css=css,
+                )
+                scene.add_item(new_item)
+                self.canvas_widget.select_item(new_item)
+                self._refresh_sources_list()
+                self._schedule_cache_save()
+
+    def _edit_browser_properties(self, item: MediaItem):
+        from ui.browser_dialog import BrowserPropertiesDialog
+        dlg = BrowserPropertiesDialog(
+            initial_url=item.file_path,
+            initial_w=getattr(item, "browser_w", 1280),
+            initial_h=getattr(item, "browser_h", 720),
+            initial_css=getattr(item, "custom_css", ""),
+            parent=self,
+        )
+        if dlg.exec() == BrowserPropertiesDialog.Accepted:
+            vals = dlg.get_values()
+            url = vals["url"]
+            w = vals["width"]
+            h = vals["height"]
+            css = vals["custom_css"]
+
+            from PySide6.QtCore import QUrl
+            qurl = QUrl(url)
+            host = qurl.host()
+            if host:
+                item.name = host
+
+            item.update_browser_settings(url, w, h, css)
+            self._refresh_sources_list()
+            self._schedule_cache_save()
+
     def _remove_current_source(self):
         scene = self.scene_manager.active_scene
         item = self.canvas_widget.selected_item
@@ -1131,6 +1253,8 @@ class MainWindow(QMainWindow):
 
     def _on_canvas_item_selected(self, item: Optional[MediaItem]):
         self._update_transform_controls(item)
+        if hasattr(self, "interact_btn"):
+            self.interact_btn.setEnabled(bool(item and item.item_type == "browser"))
         self._refresh_sources_list()
 
     def _on_canvas_transform_changed(self, item: MediaItem):
@@ -1275,6 +1399,13 @@ class MainWindow(QMainWindow):
             return
 
         menu = QMenu(self)
+        if item.item_type == "browser":
+            act_interact = menu.addAction(get_icon("interact", 14), "Interact")
+            act_interact.triggered.connect(item.open_interact_window)
+            act_props = menu.addAction("Properties...")
+            act_props.triggered.connect(lambda: self._edit_browser_properties(item))
+            menu.addSeparator()
+
         act_flip_h = menu.addAction("Flip Horizontal")
         act_flip_v = menu.addAction("Flip Vertical")
         menu.addSeparator()
