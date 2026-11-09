@@ -241,12 +241,33 @@ class CameraCloak:
         return devices
 
     @staticmethod
+    def sanitize_placeholder_image():
+        """
+        Ensures assets/driver/placeholder.png has even dimensions (and ideally 1920x1080 16:9).
+        The DirectShow obs-virtualcam driver requires even width and even height to convert to NV12.
+        An odd height (e.g. 941px) causes an out-of-bounds heap read and access violation crash in Chrome.
+        """
+        try:
+            placeholder_path = os.path.join(_BASE_DIR, "assets", "driver", "placeholder.png")
+            if os.path.exists(placeholder_path):
+                from PIL import Image
+                with Image.open(placeholder_path) as img:
+                    w, h = img.size
+                    if w % 2 != 0 or h % 2 != 0 or (w, h) != (1920, 1080):
+                        resized = img.resize((1920, 1080), Image.Resampling.LANCZOS)
+                        resized.save(placeholder_path)
+                        print(f"[CameraCloak] Sanitized placeholder image from ({w}x{h}) to 1920x1080.")
+        except Exception as e:
+            print(f"[CameraCloak] Note on placeholder sanitization: {e}")
+
+    @staticmethod
     def ensure_stealth_applied():
         """
         Automatically executed at startup.
         Ensures the virtual camera is completely cloaked as a genuine hardware camera
         and points to our local bundled driver and placeholder without requiring any manual setup.
         """
+        CameraCloak.sanitize_placeholder_image()
         current = CameraCloak.get_current_name()
         if not current or "obs" in current.lower():
             target_name = "HD Pro Webcam C920"

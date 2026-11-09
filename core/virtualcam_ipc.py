@@ -297,13 +297,17 @@ class DecoyVirtualCamWriter:
                 bgr_image = fit_image_to_canvas(bgr_image, self.width, self.height)
 
             nv12_bytes = bgr_to_nv12(bgr_image)
+            self.write_counter += 1
             buf_idx = self.write_counter % 3
+
+            # Write timestamp (in 100ns units) at buffer header (first 8 bytes of 32-byte frame header)
+            ts_ptr = ctypes.cast(self.p_buf + self.buf_offsets[buf_idx], ctypes.POINTER(ctypes.c_uint64))
+            ts_ptr[0] = int(time.time() * 10_000_000)
+
             dest_offset = self.buf_offsets[buf_idx] + 0x20
             dest_ptr = self.p_buf + dest_offset
 
             ctypes.memmove(dest_ptr, nv12_bytes, len(nv12_bytes))
-
-            self.write_counter += 1
 
             header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
             header[0] = self.write_counter
