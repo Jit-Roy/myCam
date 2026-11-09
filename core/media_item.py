@@ -161,6 +161,15 @@ class MediaItem(QObject):
 
             if not self.custom_css:
                 self.custom_css = DEFAULT_CSS
+            else:
+                self.custom_css = (
+                    self.custom_css
+                    .replace("overflow: hidden;", "")
+                    .replace("overflow: hidden", "")
+                    .replace("overflow:hidden;", "")
+                    .replace("overflow:hidden", "")
+                    .strip()
+                )
 
             self.native_width = self.browser_w
             self.native_height = self.browser_h
@@ -316,11 +325,23 @@ class MediaItem(QObject):
             self.web_view.page().setAudioMuted(muted)
 
     def _inject_custom_css(self):
-        """Injects custom CSS (e.g. transparent background) into the loaded web document."""
+        """Injects custom CSS (e.g. sleek dark scrollbars) into the loaded web document."""
         if not self.web_view or not self.custom_css:
             return
+
+        cleaned_css = (
+            self.custom_css
+            .replace("overflow: hidden;", "")
+            .replace("overflow: hidden", "")
+            .replace("overflow:hidden;", "")
+            .replace("overflow:hidden", "")
+            .strip()
+        )
+        if not cleaned_css:
+            return
+
         import json
-        escaped_css = json.dumps(self.custom_css)
+        escaped_css = json.dumps(cleaned_css)
         js = f"""
         (function() {{
             var style = document.getElementById('decoy-custom-css');

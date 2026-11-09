@@ -29,7 +29,12 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from ui.icon_provider import get_icon
 
-DEFAULT_CSS = "body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overflow: hidden; }"
+DEFAULT_CSS = (
+    "::-webkit-scrollbar { width: 8px; height: 8px; }\n"
+    "::-webkit-scrollbar-track { background: #0e0e0e; }\n"
+    "::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 4px; }\n"
+    "::-webkit-scrollbar-thumb:hover { background: #3e3e3e; }"
+)
 
 
 class BrowserPropertiesDialog(QDialog):
@@ -189,9 +194,10 @@ class BrowserPropertiesDialog(QDialog):
         layout.addLayout(dim_row)
 
         # Custom CSS
-        layout.addWidget(QLabel("Custom CSS (Alpha Transparency):"))
+        layout.addWidget(QLabel("Custom CSS (Scrollbars & Styling):"))
         self.css_edit = QPlainTextEdit(initial_css)
         self.css_edit.setFixedHeight(75)
+        self.css_edit.setPlaceholderText("/* Optional custom CSS or transparent background styling */")
         layout.addWidget(self.css_edit)
 
         # Buttons
