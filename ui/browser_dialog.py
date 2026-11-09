@@ -9,6 +9,7 @@ Mirrors OBS Studio's browser source architecture:
 """
 
 import os
+import sys
 # Ensure background and offscreen WebEngine views are never throttled by Chromium, and media autoplay works
 if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
@@ -20,7 +21,7 @@ if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     )
 
 from typing import Optional
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal, QPoint, QEvent
 from PySide6.QtGui import QFont, QColor, QImage
 from PySide6.QtWidgets import (
     QDialog,
@@ -41,6 +42,101 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
 
 from ui.icon_provider import get_icon
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    dwmapi = ctypes.windll.dwmapi
+
+    WM_GETMINMAXINFO = 0x0024
+    WM_NCCALCSIZE = 0x0083
+    WM_NCHITTEST = 0x0084
+    WM_NCLBUTTONDOWN = 0x00A1
+    WM_NCLBUTTONUP = 0x00A2
+
+    GWL_STYLE = -16
+    WS_THICKFRAME = 0x00040000
+    WS_CAPTION = 0x00C00000
+    WS_MINIMIZEBOX = 0x00020000
+    WS_MAXIMIZEBOX = 0x00010000
+    WS_SYSMENU = 0x00080000
+
+    HTCLIENT = 1
+    HTCAPTION = 2
+    HTMINBUTTON = 8
+    HTMAXBUTTON = 9
+    HTLEFT = 10
+    HTRIGHT = 11
+    HTTOP = 12
+    HTTOPLEFT = 13
+    HTTOPRIGHT = 14
+    HTBOTTOM = 15
+    HTBOTTOMLEFT = 16
+    HTBOTTOMRIGHT = 17
+    HTCLOSE = 20
+
+    SW_MAXIMIZE = 3
+    MONITOR_DEFAULTTONEAREST = 2
+
+    class MARGINS(ctypes.Structure):
+        _fields_ = [
+            ("cxLeftWidth", ctypes.c_int),
+            ("cxRightWidth", ctypes.c_int),
+            ("cyTopHeight", ctypes.c_int),
+            ("cyBottomHeight", ctypes.c_int),
+        ]
+
+    class MSG(ctypes.Structure):
+        _fields_ = [
+            ('hwnd', wintypes.HWND),
+            ('message', wintypes.UINT),
+            ('wParam', wintypes.WPARAM),
+            ('lParam', wintypes.LPARAM),
+            ('time', wintypes.DWORD),
+            ('pt', wintypes.POINT),
+        ]
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ('left', wintypes.LONG),
+            ('top', wintypes.LONG),
+            ('right', wintypes.LONG),
+            ('bottom', wintypes.LONG),
+        ]
+
+    class NCCALCSIZE_PARAMS(ctypes.Structure):
+        _fields_ = [
+            ('rgrc', RECT * 3),
+            ('lppos', ctypes.c_void_p),
+        ]
+
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ('cbSize', wintypes.DWORD),
+            ('rcMonitor', RECT),
+            ('rcWork', RECT),
+            ('dwFlags', wintypes.DWORD),
+            ('szDevice', wintypes.WCHAR * 32),
+        ]
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ('length', wintypes.UINT),
+            ('flags', wintypes.UINT),
+            ('showCmd', wintypes.UINT),
+            ('ptMinPosition', wintypes.POINT),
+            ('ptMaxPosition', wintypes.POINT),
+            ('rcNormalPosition', RECT),
+        ]
+
+    class MINMAXINFO(ctypes.Structure):
+        _fields_ = [
+            ('ptReserved', wintypes.POINT),
+            ('ptMaxSize', wintypes.POINT),
+            ('ptMaxPosition', wintypes.POINT),
+            ('ptMinTrackSize', wintypes.POINT),
+        ]
 
 HAS_WEBVIEW2 = False
 try:
@@ -288,32 +384,41 @@ class BrowserInteractDialog(QDialog):
     """OBS-Style Live Interaction Window allowing direct clicks and typing on the active browser layer.
     Powered by Microsoft Edge WebView2 (Chromium with full H.264/AAC hardware codecs)
     with seamless fallback to QWebEngineView.
+    Shares the exact same native Win32 window resizing, snapping, and styling architecture as MainWindow.
     """
     url_navigated = Signal(str)
+    BORDER_WIDTH = 8
 
     def __init__(self, name: str, url: str, width: int, height: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Interact - {name}")
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+        if sys.platform == "win32":
+            self.setWindowFlags(Qt.Window | Qt.WindowMinMaxButtonsHint)
+        else:
+            self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        self.setMouseTracking(True)
 
         dlg_w = min(960, max(640, int(width * 0.65))) if width else 840
         dlg_h = min(620, max(420, int(height * 0.65) + 38)) if height else 520
         self.setMinimumSize(420, 280)
         self.resize(dlg_w, dlg_h)
+        self._user_geom = None
+        self._was_maximized = False
 
         self.setStyleSheet(
             """
+            QDialog {
+                background-color: #000000;
+            }
             QFrame#dialogContainer {
-                background-color: #141414;
-                border: 1px solid #3a3a3a;
-                border-radius: 8px;
+                background-color: #0c0c0c;
+                border: 1px solid #222222;
             }
             QWidget#dialogTitleBar {
-                background-color: #1c1c1c;
-                border-bottom: 1px solid #2a2a2a;
-                border-top-left-radius: 7px;
-                border-top-right-radius: 7px;
+                background-color: #000000;
+                border-bottom: 1px solid #1c1c1c;
+                min-height: 32px;
+                max-height: 32px;
             }
             QLabel#dialogTitle {
                 font-family: "Times New Roman";
@@ -322,64 +427,73 @@ class BrowserInteractDialog(QDialog):
                 color: #ffffff;
             }
             QLineEdit#addressBar {
-                background-color: #0c0c0c;
-                border: 1px solid #2e2e2e;
+                background-color: #080808;
+                border: 1px solid #282828;
                 border-radius: 4px;
                 color: #e0e0e0;
-                padding: 4px 10px;
+                padding: 3px 10px;
                 font-family: "Times New Roman";
                 font-size: 11px;
             }
             QLineEdit#addressBar:focus {
-                border: 1px solid #555555;
+                border: 1px solid #4a4a4a;
             }
             QPushButton#toolBtn {
-                background-color: #242424;
-                border: 1px solid #363636;
+                background-color: #1a1a1a;
+                border: 1px solid #303030;
                 border-radius: 4px;
                 color: #ffffff;
-                padding: 4px 12px;
+                padding: 3px 10px;
                 font-family: "Times New Roman";
                 font-size: 11px;
                 font-weight: bold;
             }
             QPushButton#toolBtn:hover {
-                background-color: #303030;
-                border-color: #4a4a4a;
+                background-color: #282828;
+                border-color: #444444;
             }
-            QPushButton#dialogToolBtn {
+            QPushButton#titleBarBtn {
                 background-color: transparent;
                 border: none;
-                color: #cccccc;
-                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
-                font-size: 10px;
-                min-width: 34px;
-                max-width: 34px;
-                min-height: 38px;
-                max-height: 38px;
+                border-radius: 0px;
+                min-width: 44px;
+                max-width: 44px;
+                min-height: 32px;
+                max-height: 32px;
                 padding: 0;
                 margin: 0;
-            }
-            QPushButton#dialogToolBtn:hover {
-                background-color: #282828;
+                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+                font-size: 10px;
                 color: #ffffff;
             }
-            QPushButton#dialogCloseBtn {
+            QPushButton#titleBarBtn:hover, QPushButton#titleBarBtn[hover="true"] {
+                background-color: #242424;
+                color: #ffffff;
+            }
+            QPushButton#titleBarBtn:pressed, QPushButton#titleBarBtn[pressed="true"] {
+                background-color: #161616;
+                color: #ffffff;
+            }
+            QPushButton#titleBarCloseBtn {
                 background-color: transparent;
                 border: none;
-                border-top-right-radius: 7px;
-                color: #cccccc;
-                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
-                font-size: 10px;
-                min-width: 38px;
-                max-width: 38px;
-                min-height: 38px;
-                max-height: 38px;
+                border-radius: 0px;
+                min-width: 44px;
+                max-width: 44px;
+                min-height: 32px;
+                max-height: 32px;
                 padding: 0;
                 margin: 0;
+                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+                font-size: 10px;
+                color: #ffffff;
             }
-            QPushButton#dialogCloseBtn:hover {
+            QPushButton#titleBarCloseBtn:hover, QPushButton#titleBarCloseBtn[hover="true"] {
                 background-color: #e81123;
+                color: #ffffff;
+            }
+            QPushButton#titleBarCloseBtn:pressed, QPushButton#titleBarCloseBtn[pressed="true"] {
+                background-color: #c4101e;
                 color: #ffffff;
             }
             """
@@ -407,12 +521,13 @@ class BrowserInteractDialog(QDialog):
         c_layout.setSpacing(0)
 
         # Title bar
-        title_bar = QWidget()
-        title_bar.setObjectName("dialogTitleBar")
-        title_bar.setFixedHeight(38)
-        tb_layout = QHBoxLayout(title_bar)
-        tb_layout.setContentsMargins(14, 0, 0, 0)
-        tb_layout.setSpacing(10)
+        self.title_bar = QWidget(self.container)
+        self.title_bar.setObjectName("dialogTitleBar")
+        self.title_bar.setFixedHeight(32)
+        self.title_bar.setMouseTracking(True)
+        tb_layout = QHBoxLayout(self.title_bar)
+        tb_layout.setContentsMargins(12, 0, 0, 0)
+        tb_layout.setSpacing(8)
 
         self.title_lbl = QLabel(f"Interact: {name}")
         self.title_lbl.setObjectName("dialogTitle")
@@ -425,30 +540,53 @@ class BrowserInteractDialog(QDialog):
         self.addr_bar.returnPressed.connect(self._navigate)
         tb_layout.addWidget(self.addr_bar, stretch=1)
 
-        reload_btn = QPushButton("Reload")
-        reload_btn.setObjectName("toolBtn")
-        reload_btn.setAutoDefault(False)
-        reload_btn.setDefault(False)
-        reload_btn.clicked.connect(self._reload)
-        tb_layout.addWidget(reload_btn)
+        self.reload_btn = QPushButton("Reload")
+        self.reload_btn.setObjectName("toolBtn")
+        self.reload_btn.setAutoDefault(False)
+        self.reload_btn.setDefault(False)
+        self.reload_btn.clicked.connect(self._reload)
+        tb_layout.addWidget(self.reload_btn)
 
-        self.max_btn = QPushButton("\uE922")
-        self.max_btn.setObjectName("dialogToolBtn")
-        self.max_btn.setAutoDefault(False)
-        self.max_btn.setDefault(False)
-        self.max_btn.setToolTip("Maximize / Restore")
-        self.max_btn.clicked.connect(self._toggle_maximize)
-        tb_layout.addWidget(self.max_btn)
+        caption_font = QFont("Segoe Fluent Icons", 10)
+        if not caption_font.exactMatch():
+            caption_font = QFont("Segoe MDL2 Assets", 10)
 
-        close_btn = QPushButton("\uE8BB")
-        close_btn.setObjectName("dialogCloseBtn")
-        close_btn.setAutoDefault(False)
-        close_btn.setDefault(False)
-        close_btn.setToolTip("Close interaction window")
-        close_btn.clicked.connect(self.hide_interact)
-        tb_layout.addWidget(close_btn)
+        self.btn_minimize = QPushButton("\uE921")
+        self.btn_minimize.setFont(caption_font)
+        self.btn_minimize.setObjectName("titleBarBtn")
+        self.btn_minimize.setAutoDefault(False)
+        self.btn_minimize.setDefault(False)
+        self.btn_minimize.setToolTip("Minimize (Hide)")
+        self.btn_minimize.clicked.connect(self.hide_interact)
+        tb_layout.addWidget(self.btn_minimize)
 
-        c_layout.addWidget(title_bar)
+        self.btn_maximize = QPushButton("\uE922")
+        self.btn_maximize.setFont(caption_font)
+        self.btn_maximize.setObjectName("titleBarBtn")
+        self.btn_maximize.setAutoDefault(False)
+        self.btn_maximize.setDefault(False)
+        self.btn_maximize.setToolTip("Maximize")
+        self.btn_maximize.clicked.connect(self._toggle_maximize)
+        tb_layout.addWidget(self.btn_maximize)
+
+        self.btn_close = QPushButton("\uE8BB")
+        self.btn_close.setFont(caption_font)
+        self.btn_close.setObjectName("titleBarCloseBtn")
+        self.btn_close.setAutoDefault(False)
+        self.btn_close.setDefault(False)
+        self.btn_close.setToolTip("Close")
+        self.btn_close.clicked.connect(self.hide_interact)
+        tb_layout.addWidget(self.btn_close)
+
+        self.title_bar.mousePressEvent = self._title_bar_mouse_press
+        self.title_bar.mouseDoubleClickEvent = self._title_bar_double_click
+        c_layout.addWidget(self.title_bar)
+
+        # Web view wrapper with 3px margins so border hit-testing is never intercepted by child HWND
+        web_container = QWidget(self.container)
+        web_layout = QVBoxLayout(web_container)
+        web_layout.setContentsMargins(3, 0, 3, 0)
+        web_layout.setSpacing(0)
 
         # Initialize Browser Engine (WebView2 with H.264 / AAC codecs or WebEngine fallback)
         self.web_view = None
@@ -462,7 +600,8 @@ class BrowserInteractDialog(QDialog):
                     ),
                     transparent=True,
                     lazyload=False,
-                    parent=self.container,
+                    fullscreen_support=False,
+                    parent=web_container,
                 )
                 self.engine_type = "webview2"
                 self.web_view.bridge.initialization_done.connect(self._on_webview2_initialized)
@@ -473,7 +612,7 @@ class BrowserInteractDialog(QDialog):
         if self.web_view is None:
             # Fallback to Chromium WebEngine
             self.engine_type = "webengine"
-            self.web_view = QWebEngineView(self.container)
+            self.web_view = QWebEngineView(web_container)
             self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
             self.web_view.page().setBackgroundColor(Qt.transparent)
 
@@ -482,7 +621,7 @@ class BrowserInteractDialog(QDialog):
             settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
             settings.setAttribute(QWebEngineSettings.WebAttribute.AllowRunningInsecureContent, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
-            settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, False)
             settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
             settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
@@ -500,12 +639,13 @@ class BrowserInteractDialog(QDialog):
             self.web_view.setUrl(QUrl.fromUserInput(url) if url else QUrl("about:blank"))
             self.web_view.urlChanged.connect(self._on_url_changed)
 
-        c_layout.addWidget(self.web_view, stretch=1)
+        web_layout.addWidget(self.web_view)
+        c_layout.addWidget(web_container, stretch=1)
 
         # Bottom status and size grip bar (OBS Studio Style)
-        bottom_bar = QWidget()
+        bottom_bar = QWidget(self.container)
         bottom_bar.setFixedHeight(20)
-        bottom_bar.setStyleSheet("background-color: #121212; border-top: 1px solid #1f1f1f; border-bottom-left-radius: 7px; border-bottom-right-radius: 7px;")
+        bottom_bar.setStyleSheet("background-color: #0a0a0a; border-top: 1px solid #1a1a1a;")
         bb_layout = QHBoxLayout(bottom_bar)
         bb_layout.setContentsMargins(10, 0, 2, 0)
         bb_layout.setSpacing(6)
@@ -649,22 +789,335 @@ class BrowserInteractDialog(QDialog):
     def show_interact(self):
         """Brings the live interaction window onto the screen in front of the user."""
         self.is_open = True
-        parent = self.parent()
-        if parent:
-            p_geom = parent.geometry()
-            x = p_geom.x() + max(30, (p_geom.width() - self.width()) // 2)
-            y = p_geom.y() + max(40, (p_geom.height() - self.height()) // 2)
-            self.move(x, y)
+        if hasattr(self, "_user_geom") and self._user_geom and self._user_geom.x() > -10000:
+            self.setGeometry(self._user_geom)
         else:
-            self.move(100, 100)
+            from PySide6.QtWidgets import QApplication
+            active_win = QApplication.activeWindow()
+            if active_win and active_win != self:
+                p_geom = active_win.geometry()
+                x = p_geom.x() + max(30, (p_geom.width() - self.width()) // 2)
+                y = p_geom.y() + max(40, (p_geom.height() - self.height()) // 2)
+                self.move(x, y)
+            elif self.parent():
+                p_geom = self.parent().geometry()
+                x = p_geom.x() + max(30, (p_geom.width() - self.width()) // 2)
+                y = p_geom.y() + max(40, (p_geom.height() - self.height()) // 2)
+                self.move(x, y)
+            else:
+                self.move(100, 100)
+
+        if getattr(self, "_was_maximized", False):
+            self.showMaximized()
+        else:
+            self.showNormal()
+
+        self._apply_win32_window_styles()
         self.raise_()
         self.activateWindow()
-        self.web_view.setFocus()
+        if self.web_view:
+            self.web_view.setFocus()
 
     def hide_interact(self):
         """Moves window back offscreen so browser keeps rendering continuously."""
+        if self.is_open:
+            self._was_maximized = self.isMaximized()
+            if not self.isMaximized():
+                self._user_geom = self.geometry()
         self.is_open = False
+        if self.isMaximized():
+            self.showNormal()
         self.move(-20000, -20000)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_win32_window_styles()
+
+    def _apply_win32_window_styles(self):
+        """Applies native Win32 window styles and DWM frame extension for full Windows 11 Snap support and drop shadow."""
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(self.winId())
+            style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+            style |= (WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
+            user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+
+            margins = MARGINS(1, 1, 1, 1)
+            dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+
+            SWP_FRAMECHANGED = 0x0020
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
+        except Exception:
+            pass
+
+    def _set_max_btn_hover(self, is_hover: bool):
+        if not hasattr(self, "btn_maximize") or self.btn_maximize is None:
+            return
+        if self.btn_maximize.property("hover") != is_hover:
+            self.btn_maximize.setProperty("hover", is_hover)
+            self.btn_maximize.style().unpolish(self.btn_maximize)
+            self.btn_maximize.style().polish(self.btn_maximize)
+            self.btn_maximize.update()
+
+    def _set_max_btn_pressed(self, is_pressed: bool):
+        if not hasattr(self, "btn_maximize") or self.btn_maximize is None:
+            return
+        if self.btn_maximize.property("pressed") != is_pressed:
+            self.btn_maximize.setProperty("pressed", is_pressed)
+            self.btn_maximize.style().unpolish(self.btn_maximize)
+            self.btn_maximize.style().polish(self.btn_maximize)
+            self.btn_maximize.update()
+
+    def _set_close_btn_hover(self, is_hover: bool):
+        if not hasattr(self, "btn_close") or self.btn_close is None:
+            return
+        if self.btn_close.property("hover") != is_hover:
+            self.btn_close.setProperty("hover", is_hover)
+            self.btn_close.style().unpolish(self.btn_close)
+            self.btn_close.style().polish(self.btn_close)
+            self.btn_close.update()
+
+    def _set_close_btn_pressed(self, is_pressed: bool):
+        if not hasattr(self, "btn_close") or self.btn_close is None:
+            return
+        if self.btn_close.property("pressed") != is_pressed:
+            self.btn_close.setProperty("pressed", is_pressed)
+            self.btn_close.style().unpolish(self.btn_close)
+            self.btn_close.style().polish(self.btn_close)
+            self.btn_close.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._set_max_btn_hover(False)
+        self._set_max_btn_pressed(False)
+        self._set_close_btn_hover(False)
+        self._set_close_btn_pressed(False)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange:
+            if hasattr(self, "btn_maximize"):
+                if self.isMaximized():
+                    self.btn_maximize.setText("\uE923")
+                    self.btn_maximize.setToolTip("Restore")
+                else:
+                    self.btn_maximize.setText("\uE922")
+                    self.btn_maximize.setToolTip("Maximize")
+        super().changeEvent(event)
+
+    def _title_bar_mouse_press(self, event):
+        if event.button() == Qt.LeftButton:
+            if not self.isMaximized() and event.position().y() <= self.BORDER_WIDTH:
+                if self.windowHandle():
+                    self.windowHandle().startSystemResize(Qt.TopEdge)
+                    event.accept()
+                    return
+            if self.windowHandle():
+                self.windowHandle().startSystemMove()
+
+    def _title_bar_double_click(self, event):
+        if event.button() == Qt.LeftButton:
+            self._toggle_maximize()
+
+    def nativeEvent(self, eventType, message):
+        """Handles native Win32 messages to support Windows 11 Snap Bar (drag to top), Snap Layouts flyout, and outward border resizing."""
+        if sys.platform != "win32":
+            return super().nativeEvent(eventType, message)
+
+        msg = MSG.from_address(int(message))
+        hwnd = msg.hwnd
+
+        if msg.message == WM_GETMINMAXINFO:
+            mmi = MINMAXINFO.from_address(msg.lParam)
+            dpr = self.devicePixelRatio()
+            mmi.ptMinTrackSize.x = int(self.minimumWidth() * dpr)
+            mmi.ptMinTrackSize.y = int(self.minimumHeight() * dpr)
+            return True, 0
+
+        elif msg.message == WM_NCCALCSIZE:
+            # Strip native caption and frame so custom black titlebar fills the window
+            if msg.wParam:
+                placement = WINDOWPLACEMENT()
+                placement.length = ctypes.sizeof(WINDOWPLACEMENT)
+                user32.GetWindowPlacement(hwnd, ctypes.byref(placement))
+
+                if placement.showCmd == SW_MAXIMIZE:
+                    # In maximized state, prevent extending past screen / over taskbar
+                    hmonitor = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                    mInfo = MONITORINFOEXW()
+                    mInfo.cbSize = ctypes.sizeof(MONITORINFOEXW)
+                    if user32.GetMonitorInfoW(hmonitor, ctypes.byref(mInfo)):
+                        params = NCCALCSIZE_PARAMS.from_address(msg.lParam)
+                        params.rgrc[0] = mInfo.rcWork
+                return True, 0
+
+        elif msg.message == WM_NCHITTEST:
+            # Physical screen coordinates from Windows lParam
+            x = ctypes.c_short(msg.lParam & 0xFFFF).value
+            y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+
+            # Convert physical screen coordinates to physical client coordinates via Win32 ScreenToClient
+            pt = wintypes.POINT(x, y)
+            user32.ScreenToClient(hwnd, ctypes.byref(pt))
+
+            # Normalize physical pixels to logical Qt coordinates using devicePixelRatio
+            dpr = self.devicePixelRatio()
+            lx = pt.x / dpr
+            ly = pt.y / dpr
+            w = self.width()
+            h = self.height()
+            b = self.BORDER_WIDTH
+
+            # 1. Custom Title Bar Area & Caption Buttons
+            if hasattr(self, "title_bar") and ly < self.title_bar.height():
+                tb_pos = self.title_bar.mapFrom(self, QPoint(int(lx), int(ly)))
+
+                # Interactive title bar widgets (address bar, reload button) take priority
+                if hasattr(self, "addr_bar") and self.addr_bar.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(False)
+                    self._set_close_btn_hover(False)
+                    return True, HTCLIENT
+
+                if hasattr(self, "reload_btn") and self.reload_btn.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(False)
+                    self._set_close_btn_hover(False)
+                    return True, HTCLIENT
+
+                # Close Button Zone
+                btn_close_w = self.btn_close.width() if hasattr(self, "btn_close") else 44
+                if hasattr(self, "btn_close") and (self.btn_close.geometry().contains(tb_pos) or lx >= w - btn_close_w):
+                    self._set_max_btn_hover(False)
+                    self._set_close_btn_hover(True)
+                    return True, HTCLIENT
+
+                # Maximize Button Zone (HTMAXBUTTON enables Win11 Snap Layouts flyout)
+                if hasattr(self, "btn_maximize") and self.btn_maximize.geometry().contains(tb_pos):
+                    self._set_close_btn_hover(False)
+                    self._set_max_btn_hover(True)
+                    return True, HTMAXBUTTON
+
+                # Minimize Button Zone
+                if hasattr(self, "btn_minimize") and self.btn_minimize.geometry().contains(tb_pos):
+                    self._set_close_btn_hover(False)
+                    self._set_max_btn_hover(False)
+                    return True, HTCLIENT
+
+                self._set_close_btn_hover(False)
+                self._set_max_btn_hover(False)
+
+                # Top resize border for non-button title bar area
+                if not self.isMaximized() and ly <= b:
+                    if lx <= b:
+                        return True, HTTOPLEFT
+                    if lx >= w - b:
+                        return True, HTTOPRIGHT
+                    return True, HTTOP
+
+                # Anywhere else on title bar is draggable window caption
+                return True, HTCAPTION
+
+            # 2. Native border resizing for non-titlebar edges
+            self._set_close_btn_hover(False)
+            self._set_max_btn_hover(False)
+            if not self.isMaximized():
+                if ly >= h - b:
+                    if lx <= b:
+                        return True, HTBOTTOMLEFT
+                    if lx >= w - b:
+                        return True, HTBOTTOMRIGHT
+                    return True, HTBOTTOM
+                if lx <= b:
+                    return True, HTLEFT
+                if lx >= w - b:
+                    return True, HTRIGHT
+
+            return True, HTCLIENT
+
+        elif msg.message in (0x0201, WM_NCLBUTTONDOWN):  # WM_LBUTTONDOWN, WM_NCLBUTTONDOWN
+            if msg.message == WM_NCLBUTTONDOWN and msg.wParam == HTMAXBUTTON:
+                self._set_max_btn_pressed(True)
+                return True, 0
+            if hasattr(self, "btn_close") and (self.btn_close.property("hover") or (msg.message == WM_NCLBUTTONDOWN and msg.wParam == HTCLOSE)):
+                self._set_close_btn_pressed(True)
+                return True, 0
+
+        elif msg.message in (0x0202, WM_NCLBUTTONUP):  # WM_LBUTTONUP, WM_NCLBUTTONUP
+            if msg.message == WM_NCLBUTTONUP and msg.wParam == HTMAXBUTTON:
+                self._set_max_btn_pressed(False)
+                self._toggle_maximize()
+                return True, 0
+            if hasattr(self, "btn_close") and (self.btn_close.property("pressed") or (msg.message == WM_NCLBUTTONUP and msg.wParam == HTCLOSE)):
+                self._set_close_btn_pressed(False)
+                if self.btn_close.property("hover"):
+                    self.hide_interact()
+                return True, 0
+
+        elif msg.message in (0x02A0, 0x02A2):  # WM_MOUSELEAVE, WM_NCMOUSELEAVE
+            self._set_max_btn_hover(False)
+            self._set_max_btn_pressed(False)
+            self._set_close_btn_hover(False)
+            self._set_close_btn_pressed(False)
+            return True, 0
+
+        return super().nativeEvent(eventType, message)
+
+    def mouseMoveEvent(self, event):
+        if sys.platform != "win32":
+            if self.isMaximized():
+                self.unsetCursor()
+                super().mouseMoveEvent(event)
+                return
+
+            pos = event.position().toPoint()
+            w = self.width()
+            h = self.height()
+            b = self.BORDER_WIDTH
+
+            on_left = pos.x() <= b
+            on_right = pos.x() >= w - b
+            on_top = pos.y() <= b
+            on_bottom = pos.y() >= h - b
+
+            if (on_top and on_left) or (on_bottom and on_right):
+                self.setCursor(Qt.SizeFDiagCursor)
+            elif (on_top and on_right) or (on_bottom and on_left):
+                self.setCursor(Qt.SizeBDiagCursor)
+            elif on_left or on_right:
+                self.setCursor(Qt.SizeHorCursor)
+            elif on_top or on_bottom:
+                self.setCursor(Qt.SizeVerCursor)
+            else:
+                self.unsetCursor()
+
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if sys.platform != "win32":
+            if event.button() == Qt.LeftButton and not self.isMaximized():
+                pos = event.position().toPoint()
+                w = self.width()
+                h = self.height()
+                b = self.BORDER_WIDTH
+
+                edges = Qt.Edge(0)
+                if pos.x() <= b:
+                    edges |= Qt.LeftEdge
+                elif pos.x() >= w - b:
+                    edges |= Qt.RightEdge
+                if pos.y() <= b:
+                    edges |= Qt.TopEdge
+                elif pos.y() >= h - b:
+                    edges |= Qt.BottomEdge
+
+                if edges and self.windowHandle():
+                    self.windowHandle().startSystemResize(edges)
+                    event.accept()
+                    return
+
+        super().mousePressEvent(event)
 
     def _on_url_changed(self, u: QUrl):
         url_str = u.toString()
@@ -682,6 +1135,14 @@ class BrowserInteractDialog(QDialog):
                 event.accept()
                 return
         elif event.key() == Qt.Key_Escape:
+            if self.engine_type == "webview2" and self._webview2_ready:
+                try:
+                    if self.web_view._webview.CoreWebView2.ContainsFullScreenElement:
+                        self.web_view.evaluate_js("if (document.fullscreenElement) document.exitFullscreen();")
+                        event.accept()
+                        return
+                except Exception:
+                    pass
             self.hide_interact()
             event.accept()
             return
@@ -691,29 +1152,18 @@ class BrowserInteractDialog(QDialog):
         event.ignore()
         self.hide_interact()
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().y() <= 38:
-            if self.windowHandle():
-                self.windowHandle().startSystemMove()
-        super().mousePressEvent(event)
-
-    def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().y() <= 38:
-            self._toggle_maximize()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
     def _toggle_maximize(self):
         """Toggles between maximized and restored window states."""
         if self.isMaximized():
             self.showNormal()
-            if hasattr(self, "max_btn"):
-                self.max_btn.setText("\uE922")
+            if hasattr(self, "btn_maximize"):
+                self.btn_maximize.setText("\uE922")
+                self.btn_maximize.setToolTip("Maximize")
         else:
             self.showMaximized()
-            if hasattr(self, "max_btn"):
-                self.max_btn.setText("\uE923")
+            if hasattr(self, "btn_maximize"):
+                self.btn_maximize.setText("\uE923")
+                self.btn_maximize.setToolTip("Restore")
 
     def _navigate(self):
         raw_text = self.addr_bar.text().strip()
