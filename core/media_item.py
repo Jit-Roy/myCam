@@ -184,6 +184,7 @@ class MediaItem(QObject):
             self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
             self.web_view.page().setBackgroundColor(Qt.transparent)
             self.web_view.loadFinished.connect(self._on_browser_load_finished)
+            self.interact_dialog.url_navigated.connect(self._on_browser_url_navigated)
 
             # Initialize initial transparent frame
             self.current_qimage = QImage(self.native_width, self.native_height, QImage.Format.Format_ARGB32_Premultiplied)
@@ -343,6 +344,11 @@ class MediaItem(QObject):
         QTimer.singleShot(200, self.update_browser_frame)
         QTimer.singleShot(800, self.update_browser_frame)
         QTimer.singleShot(2000, self.update_browser_frame)
+
+    def _on_browser_url_navigated(self, new_url: str):
+        if not new_url or new_url == "about:blank":
+            return
+        self.file_path = new_url
 
     def update_browser_frame(self):
         """Grabs the offscreen Chromium rendered frame with alpha transparency."""

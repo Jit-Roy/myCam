@@ -242,6 +242,7 @@ class BrowserPropertiesDialog(QDialog):
 
 class BrowserInteractDialog(QDialog):
     """OBS-Style Live Interaction Window allowing direct clicks and typing on the active browser layer."""
+    url_navigated = Signal(str)
 
     def __init__(self, name: str, url: str, width: int, height: int, parent=None):
         super().__init__(parent)
@@ -346,9 +347,9 @@ class BrowserInteractDialog(QDialog):
         tb_layout.setContentsMargins(14, 0, 0, 0)
         tb_layout.setSpacing(10)
 
-        title_lbl = QLabel(f"Interact: {name}")
-        title_lbl.setObjectName("dialogTitle")
-        tb_layout.addWidget(title_lbl)
+        self.title_lbl = QLabel(f"Interact: {name}")
+        self.title_lbl.setObjectName("dialogTitle")
+        tb_layout.addWidget(self.title_lbl)
 
         # Address bar
         self.addr_bar = QLineEdit(url)
@@ -359,11 +360,15 @@ class BrowserInteractDialog(QDialog):
 
         reload_btn = QPushButton("Reload")
         reload_btn.setObjectName("toolBtn")
+        reload_btn.setAutoDefault(False)
+        reload_btn.setDefault(False)
         reload_btn.clicked.connect(self._reload)
         tb_layout.addWidget(reload_btn)
 
         close_btn = QPushButton("\uE8BB")
         close_btn.setObjectName("dialogCloseBtn")
+        close_btn.setAutoDefault(False)
+        close_btn.setDefault(False)
         close_btn.setToolTip("Close interaction window")
         close_btn.clicked.connect(self.hide_interact)
         tb_layout.addWidget(close_btn)
@@ -375,8 +380,8 @@ class BrowserInteractDialog(QDialog):
         self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
         self.web_view.page().setBackgroundColor(Qt.transparent)
         self.web_view.resize(width, height)
-        self.web_view.setUrl(QUrl(url))
-        self.web_view.urlChanged.connect(lambda u: self.addr_bar.setText(u.toString()))
+        self.web_view.setUrl(QUrl.fromUserInput(url) if url else QUrl("about:blank"))
+        self.web_view.urlChanged.connect(self._on_url_changed)
 
         c_layout.addWidget(self.web_view, stretch=1)
         root_layout.addWidget(self.container)
@@ -402,6 +407,27 @@ class BrowserInteractDialog(QDialog):
         """Moves window back offscreen so Chromium keeps rendering continuously."""
         self.move(-20000, -20000)
 
+    def _on_url_changed(self, u: QUrl):
+        url_str = u.toString()
+        if not self.addr_bar.hasFocus():
+            self.addr_bar.setText(url_str)
+        host = u.host()
+        if host and hasattr(self, "title_lbl"):
+            self.title_lbl.setText(f"Interact: {host}")
+        self.url_navigated.emit(url_str)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if self.addr_bar.hasFocus():
+                self._navigate()
+                event.accept()
+                return
+        elif event.key() == Qt.Key_Escape:
+            self.hide_interact()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def closeEvent(self, event):
         event.ignore()
         self.hide_interact()
@@ -413,11 +439,18 @@ class BrowserInteractDialog(QDialog):
         super().mousePressEvent(event)
 
     def _navigate(self):
-        url = self.addr_bar.text().strip()
-        if url:
-            if not url.startswith("http://") and not url.startswith("https://") and not url.startswith("file:///"):
-                url = f"https://{url}"
-            self.web_view.setUrl(QUrl(url))
+        raw_text = self.addr_bar.text().strip()
+        if not raw_text:
+            return
+        if not (raw_text.startswith("http://") or raw_text.startswith("https://") or raw_text.startswith("file:///") or raw_text.startswith("about:")):
+            url_str = f"https://{raw_text}"
+        else:
+            url_str = raw_text
+        qurl = QUrl.fromUserInput(url_str)
+        if qurl.isValid():
+            self.addr_bar.setText(qurl.toString())
+            self.web_view.load(qurl)
+            self.web_view.setFocus()
 
     def _reload(self):
         self.web_view.reload()
