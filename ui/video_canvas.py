@@ -21,6 +21,8 @@ from PySide6.QtGui import (
     QTransform,
     QCursor,
     QMouseEvent,
+    QPainterPath,
+    QPolygonF,
 )
 from PySide6.QtWidgets import QWidget, QSizePolicy
 
@@ -163,7 +165,9 @@ class VideoCanvas(QWidget):
         painter.drawLine(QPointF(self.canvas_w / 2.0, 0), QPointF(self.canvas_w / 2.0, self.canvas_h))
         painter.drawLine(QPointF(0, self.canvas_h / 2.0), QPointF(self.canvas_w, self.canvas_h / 2.0))
 
-        # Render Scene Items from bottom to top
+        # Render Scene Items from bottom to top (Strictly clipped to canvas boundary, exactly like OBS Studio)
+        painter.save()
+        painter.setClipRect(canvas_rect)
         if self.current_scene:
             for item in self.current_scene.items:
                 if not item.visible or item.current_qimage is None:
@@ -180,6 +184,23 @@ class VideoCanvas(QWidget):
                     painter.setTransform(img_t * painter.transform())
                 painter.drawImage(QRectF(0, 0, item.width, item.height), item.current_qimage)
                 painter.restore()
+        painter.restore()
+
+        # If a scene item is selected, draw OBS-style overflow diagonal stripes for any off-canvas area
+        if self.selected_item and self.selected_item.visible:
+            item_poly = self.selected_item.get_transform().map(
+                QPolygonF(QRectF(0, 0, self.selected_item.width, self.selected_item.height))
+            )
+            item_path = QPainterPath()
+            item_path.addPolygon(item_poly)
+
+            canvas_path = QPainterPath()
+            canvas_path.addRect(canvas_rect)
+
+            overflow_path = item_path.subtracted(canvas_path)
+            if not overflow_path.isEmpty():
+                stripe_brush = QBrush(QColor(160, 160, 160, 75), Qt.BDiagPattern)
+                painter.fillPath(overflow_path, stripe_brush)
 
         # Crisp Canvas Boundary Outline
         border_pen = QPen(QColor("#2e2e2e"), 1)

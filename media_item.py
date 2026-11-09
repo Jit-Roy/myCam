@@ -434,7 +434,8 @@ class MediaItem(QObject):
 
         if self.interact_dialog:
             self.interact_dialog.addr_bar.setText(url)
-            self.interact_dialog.resize(max(400, min(1280, w)), max(300, min(800, h)))
+            if hasattr(self.interact_dialog, "status_lbl"):
+                self.interact_dialog.status_lbl.setText(f"Source Canvas: {w} x {h} px")
             if getattr(self.interact_dialog, "engine_type", "") == "webview2":
                 self.interact_dialog.web_view.load_url(url)
                 self.interact_dialog.inject_css(custom_css)

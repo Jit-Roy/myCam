@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QFrame,
     QGraphicsDropShadowEffect,
+    QSizeGrip,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
@@ -92,6 +93,23 @@ class BrowserPropertiesDialog(QDialog):
                 font-weight: bold;
                 color: #ffffff;
                 background: transparent;
+            }
+            QPushButton#dialogToolBtn {
+                background-color: transparent;
+                border: none;
+                color: #cccccc;
+                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+                font-size: 10px;
+                min-width: 34px;
+                max-width: 34px;
+                min-height: 38px;
+                max-height: 38px;
+                padding: 0;
+                margin: 0;
+            }
+            QPushButton#dialogToolBtn:hover {
+                background-color: #282828;
+                color: #ffffff;
             }
             QPushButton#dialogCloseBtn {
                 background-color: transparent;
@@ -279,9 +297,9 @@ class BrowserInteractDialog(QDialog):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
 
-        dlg_w = max(500, min(1280, width + 24))
-        dlg_h = max(380, min(800, height + 62))
-        self.setMinimumSize(450, 320)
+        dlg_w = min(960, max(640, int(width * 0.65))) if width else 840
+        dlg_h = min(620, max(420, int(height * 0.65) + 38)) if height else 520
+        self.setMinimumSize(420, 280)
         self.resize(dlg_w, dlg_h)
 
         self.setStyleSheet(
@@ -328,6 +346,23 @@ class BrowserInteractDialog(QDialog):
             QPushButton#toolBtn:hover {
                 background-color: #303030;
                 border-color: #4a4a4a;
+            }
+            QPushButton#dialogToolBtn {
+                background-color: transparent;
+                border: none;
+                color: #cccccc;
+                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+                font-size: 10px;
+                min-width: 34px;
+                max-width: 34px;
+                min-height: 38px;
+                max-height: 38px;
+                padding: 0;
+                margin: 0;
+            }
+            QPushButton#dialogToolBtn:hover {
+                background-color: #282828;
+                color: #ffffff;
             }
             QPushButton#dialogCloseBtn {
                 background-color: transparent;
@@ -397,6 +432,14 @@ class BrowserInteractDialog(QDialog):
         reload_btn.clicked.connect(self._reload)
         tb_layout.addWidget(reload_btn)
 
+        self.max_btn = QPushButton("\uE922")
+        self.max_btn.setObjectName("dialogToolBtn")
+        self.max_btn.setAutoDefault(False)
+        self.max_btn.setDefault(False)
+        self.max_btn.setToolTip("Maximize / Restore")
+        self.max_btn.clicked.connect(self._toggle_maximize)
+        tb_layout.addWidget(self.max_btn)
+
         close_btn = QPushButton("\uE8BB")
         close_btn.setObjectName("dialogCloseBtn")
         close_btn.setAutoDefault(False)
@@ -458,6 +501,25 @@ class BrowserInteractDialog(QDialog):
             self.web_view.urlChanged.connect(self._on_url_changed)
 
         c_layout.addWidget(self.web_view, stretch=1)
+
+        # Bottom status and size grip bar (OBS Studio Style)
+        bottom_bar = QWidget()
+        bottom_bar.setFixedHeight(20)
+        bottom_bar.setStyleSheet("background-color: #121212; border-top: 1px solid #1f1f1f; border-bottom-left-radius: 7px; border-bottom-right-radius: 7px;")
+        bb_layout = QHBoxLayout(bottom_bar)
+        bb_layout.setContentsMargins(10, 0, 2, 0)
+        bb_layout.setSpacing(6)
+
+        self.status_lbl = QLabel(f"Source Canvas: {width} x {height} px")
+        self.status_lbl.setStyleSheet("color: #666666; font-size: 10px; font-family: 'Times New Roman'; background: transparent;")
+        bb_layout.addWidget(self.status_lbl)
+        bb_layout.addStretch()
+
+        size_grip = QSizeGrip(self)
+        size_grip.setStyleSheet("width: 14px; height: 14px; margin: 0px; background: transparent;")
+        bb_layout.addWidget(size_grip)
+
+        c_layout.addWidget(bottom_bar)
         root_layout.addWidget(self.container)
 
         # Map offscreen and show so browser engine renders continuously
@@ -630,10 +692,28 @@ class BrowserInteractDialog(QDialog):
         self.hide_interact()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().y() <= 50:
+        if event.button() == Qt.LeftButton and event.position().y() <= 38:
             if self.windowHandle():
                 self.windowHandle().startSystemMove()
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton and event.position().y() <= 38:
+            self._toggle_maximize()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def _toggle_maximize(self):
+        """Toggles between maximized and restored window states."""
+        if self.isMaximized():
+            self.showNormal()
+            if hasattr(self, "max_btn"):
+                self.max_btn.setText("\uE922")
+        else:
+            self.showMaximized()
+            if hasattr(self, "max_btn"):
+                self.max_btn.setText("\uE923")
 
     def _navigate(self):
         raw_text = self.addr_bar.text().strip()
