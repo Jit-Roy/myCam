@@ -66,12 +66,14 @@ QPushButton#titleBarCloseBtn {
     font-weight: normal;
 }
 
-QPushButton#titleBarCloseBtn:hover {
+QPushButton#titleBarCloseBtn:hover,
+QPushButton#titleBarCloseBtn[hover="true"] {
     background-color: #e81123;
     color: #ffffff;
 }
 
-QPushButton#titleBarCloseBtn:pressed {
+QPushButton#titleBarCloseBtn:pressed,
+QPushButton#titleBarCloseBtn[pressed="true"] {
     background-color: #c4101e;
     color: #ffffff;
 }

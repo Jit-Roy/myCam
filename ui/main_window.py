@@ -1443,6 +1443,33 @@ class MainWindow(QMainWindow):
             self.btn_maximize.style().polish(self.btn_maximize)
             self.btn_maximize.update()
 
+    def _set_close_btn_hover(self, is_hover: bool):
+        """Sets visual hover styling on close button so it turns red immediately at extreme right and top edges."""
+        if not hasattr(self, "btn_close") or self.btn_close is None:
+            return
+        if self.btn_close.property("hover") != is_hover:
+            self.btn_close.setProperty("hover", is_hover)
+            self.btn_close.style().unpolish(self.btn_close)
+            self.btn_close.style().polish(self.btn_close)
+            self.btn_close.update()
+
+    def _set_close_btn_pressed(self, is_pressed: bool):
+        """Sets visual pressed styling on close button."""
+        if not hasattr(self, "btn_close") or self.btn_close is None:
+            return
+        if self.btn_close.property("pressed") != is_pressed:
+            self.btn_close.setProperty("pressed", is_pressed)
+            self.btn_close.style().unpolish(self.btn_close)
+            self.btn_close.style().polish(self.btn_close)
+            self.btn_close.update()
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._set_max_btn_hover(False)
+        self._set_max_btn_pressed(False)
+        self._set_close_btn_hover(False)
+        self._set_close_btn_pressed(False)
+
     def showEvent(self, event):
         super().showEvent(event)
         self._apply_win32_window_styles()
@@ -1510,18 +1537,22 @@ class MainWindow(QMainWindow):
                 btn_close_w = self.btn_close.width() if hasattr(self, "btn_close") else 46
                 if hasattr(self, "btn_close") and (self.btn_close.geometry().contains(tb_pos) or lx >= w - btn_close_w):
                     self._set_max_btn_hover(False)
+                    self._set_close_btn_hover(True)
                     return True, HTCLIENT
 
                 # Maximize Button Zone: Returns HTMAXBUTTON to trigger Win11 Snap Layouts flyout
                 if hasattr(self, "btn_maximize") and self.btn_maximize.geometry().contains(tb_pos):
+                    self._set_close_btn_hover(False)
                     self._set_max_btn_hover(True)
                     return True, HTMAXBUTTON
 
                 # Minimize Button Zone
                 if hasattr(self, "btn_minimize") and self.btn_minimize.geometry().contains(tb_pos):
+                    self._set_close_btn_hover(False)
                     self._set_max_btn_hover(False)
                     return True, HTCLIENT
 
+                self._set_close_btn_hover(False)
                 self._set_max_btn_hover(False)
 
                 # Top resize border for non-button title bar area
@@ -1534,6 +1565,7 @@ class MainWindow(QMainWindow):
                 return True, HTCAPTION
 
             # 2. Native border resizing for non-titlebar edges
+            self._set_close_btn_hover(False)
             self._set_max_btn_hover(False)
             if not self.isMaximized():
                 if ly >= h - b:
@@ -1549,20 +1581,30 @@ class MainWindow(QMainWindow):
 
             return True, HTCLIENT
 
-        elif msg.message == WM_NCLBUTTONDOWN:
-            if msg.wParam == HTMAXBUTTON:
+        elif msg.message in (0x0201, WM_NCLBUTTONDOWN):  # WM_LBUTTONDOWN, WM_NCLBUTTONDOWN
+            if msg.message == WM_NCLBUTTONDOWN and msg.wParam == HTMAXBUTTON:
                 self._set_max_btn_pressed(True)
                 return True, 0
+            if hasattr(self, "btn_close") and (self.btn_close.property("hover") or (msg.message == WM_NCLBUTTONDOWN and msg.wParam == HTCLOSE)):
+                self._set_close_btn_pressed(True)
+                return True, 0
 
-        elif msg.message == WM_NCLBUTTONUP:
-            if msg.wParam == HTMAXBUTTON:
+        elif msg.message in (0x0202, WM_NCLBUTTONUP):  # WM_LBUTTONUP, WM_NCLBUTTONUP
+            if msg.message == WM_NCLBUTTONUP and msg.wParam == HTMAXBUTTON:
                 self._set_max_btn_pressed(False)
                 self._toggle_maximize()
                 return True, 0
+            if hasattr(self, "btn_close") and (self.btn_close.property("pressed") or (msg.message == WM_NCLBUTTONUP and msg.wParam == HTCLOSE)):
+                self._set_close_btn_pressed(False)
+                if self.btn_close.property("hover"):
+                    self.close()
+                return True, 0
 
-        elif msg.message == 0x02A2:  # WM_NCMOUSELEAVE
+        elif msg.message in (0x02A0, 0x02A2):  # WM_MOUSELEAVE, WM_NCMOUSELEAVE
             self._set_max_btn_hover(False)
             self._set_max_btn_pressed(False)
+            self._set_close_btn_hover(False)
+            self._set_close_btn_pressed(False)
             return True, 0
 
         return super().nativeEvent(eventType, message)
