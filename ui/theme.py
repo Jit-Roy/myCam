@@ -369,6 +369,39 @@ QPushButton#identityBtn:pressed {
     border-color: #1a1a1a;
 }
 
+/* Canvas Orientation Switcher (Controls & Output) */
+QPushButton#orientToggleBtn {
+    background-color: #121212;
+    color: #777777;
+    border: 1px solid #202020;
+    border-radius: 4px;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#orientToggleBtn:hover {
+    background-color: #1c1c1c;
+    border-color: #333333;
+    color: #bbbbbb;
+}
+
+QPushButton#orientToggleBtn:pressed {
+    background-color: #0c0c0c;
+}
+
+QPushButton#orientToggleBtn[active="true"] {
+    background-color: #222222;
+    color: #ffffff;
+    border: 1px solid #484848;
+}
+
+QPushButton#orientToggleBtn[active="true"]:hover {
+    background-color: #2a2a2a;
+    border-color: #5a5a5a;
+    color: #ffffff;
+}
+
 QLabel#formSectionLabel {
     color: #888888;
     font-size: 11px;

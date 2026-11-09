@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
         self._apply_win32_taskbar_icon()
 
         # Core State
+        self.canvas_orientation = "landscape"  # "landscape" (16:9) or "portrait" (9:16)
         self.target_res = (1280, 720)
         self.target_fps = 30
         self.is_vcam_running = False
@@ -421,14 +422,46 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self.audio_device_combo)
         controls_layout.addSpacing(4)
 
-        # 5. Format & Framerate Section
+        # 5. Canvas Orientation Switcher (16:9 Landscape vs 9:16 Portrait)
+        orientation_label = QLabel("Canvas Orientation:")
+        orientation_label.setObjectName("formSectionLabel")
+        controls_layout.addWidget(orientation_label)
+
+        orient_row = QHBoxLayout()
+        orient_row.setSpacing(6)
+        orient_row.setContentsMargins(0, 0, 0, 0)
+
+        self.btn_orient_landscape = QPushButton(" Landscape (16:9)")
+        self.btn_orient_landscape.setIcon(get_icon("landscape", 13))
+        self.btn_orient_landscape.setFixedHeight(28)
+        self.btn_orient_landscape.setCursor(Qt.PointingHandCursor)
+        self.btn_orient_landscape.setObjectName("orientToggleBtn")
+        self.btn_orient_landscape.setProperty("active", True)
+        self.btn_orient_landscape.setToolTip("Switch canvas to 16:9 Landscape (YouTube, Twitch, Zoom, Teams)")
+        self.btn_orient_landscape.clicked.connect(lambda: self._set_canvas_orientation("landscape"))
+
+        self.btn_orient_portrait = QPushButton(" Portrait (9:16)")
+        self.btn_orient_portrait.setIcon(get_icon("portrait", 13))
+        self.btn_orient_portrait.setFixedHeight(28)
+        self.btn_orient_portrait.setCursor(Qt.PointingHandCursor)
+        self.btn_orient_portrait.setObjectName("orientToggleBtn")
+        self.btn_orient_portrait.setProperty("active", False)
+        self.btn_orient_portrait.setToolTip("Switch canvas to 9:16 Portrait (TikTok Live, Instagram Live, Shorts)")
+        self.btn_orient_portrait.clicked.connect(lambda: self._set_canvas_orientation("portrait"))
+
+        orient_row.addWidget(self.btn_orient_landscape)
+        orient_row.addWidget(self.btn_orient_portrait)
+        controls_layout.addLayout(orient_row)
+        controls_layout.addSpacing(2)
+
+        # 6. Format & Framerate Section
         cfg_row = QHBoxLayout()
         cfg_row.setSpacing(10)
         cfg_row.setContentsMargins(0, 0, 0, 0)
 
         self.res_combo = QComboBox()
         self.res_combo.setFixedHeight(30)
-        self.res_combo.addItems(["1920 x 1080", "1280 x 720", "854 x 480"])
+        self.res_combo.addItems(["1920 x 1080 (16:9)", "1280 x 720 (16:9)", "854 x 480 (16:9)"])
         self.res_combo.setCurrentIndex(1)
 
         self.fps_combo = QComboBox()
@@ -1423,16 +1456,70 @@ class MainWindow(QMainWindow):
 
         menu.exec(self.canvas_widget.mapToGlobal(pos))
 
-    # ---------------- Virtual Camera Output ----------------
+    # ---------------- Canvas Orientation & Virtual Camera Output ----------------
+
+    def _set_canvas_orientation(self, orientation: str):
+        """Swaps canvas between Landscape (16:9) and Portrait (9:16) aspect ratios."""
+        if orientation not in ("landscape", "portrait"):
+            return
+        if getattr(self, "canvas_orientation", "") == orientation:
+            return
+        self.canvas_orientation = orientation
+        self._update_orientation_ui()
+
+    def _update_orientation_ui(self):
+        """Updates orientation button styling, resolution presets, and syncs canvas."""
+        is_land = (self.canvas_orientation == "landscape")
+        if hasattr(self, "btn_orient_landscape") and hasattr(self, "btn_orient_portrait"):
+            self.btn_orient_landscape.setProperty("active", is_land)
+            self.btn_orient_portrait.setProperty("active", not is_land)
+            self.btn_orient_landscape.style().unpolish(self.btn_orient_landscape)
+            self.btn_orient_landscape.style().polish(self.btn_orient_landscape)
+            self.btn_orient_landscape.update()
+            self.btn_orient_portrait.style().unpolish(self.btn_orient_portrait)
+            self.btn_orient_portrait.style().polish(self.btn_orient_portrait)
+            self.btn_orient_portrait.update()
+
+        cur_idx = self.res_combo.currentIndex() if hasattr(self, "res_combo") else 1
+        if cur_idx < 0:
+            cur_idx = 1
+
+        if hasattr(self, "res_combo"):
+            self.res_combo.blockSignals(True)
+            self.res_combo.clear()
+            if is_land:
+                self.res_combo.addItems([
+                    "1920 x 1080 (16:9)",
+                    "1280 x 720 (16:9)",
+                    "854 x 480 (16:9)"
+                ])
+            else:
+                self.res_combo.addItems([
+                    "1080 x 1920 (9:16)",
+                    "720 x 1280 (9:16)",
+                    "480 x 854 (9:16)"
+                ])
+            self.res_combo.setCurrentIndex(min(cur_idx, self.res_combo.count() - 1))
+            self.res_combo.blockSignals(False)
+
+        self._on_res_fps_changed()
 
     def _on_res_fps_changed(self):
         res_idx = self.res_combo.currentIndex()
-        if res_idx == 0:
-            self.target_res = (1920, 1080)
-        elif res_idx == 1:
-            self.target_res = (1280, 720)
+        if getattr(self, "canvas_orientation", "landscape") == "portrait":
+            if res_idx == 0:
+                self.target_res = (1080, 1920)
+            elif res_idx == 1:
+                self.target_res = (720, 1280)
+            else:
+                self.target_res = (480, 854)
         else:
-            self.target_res = (854, 480)
+            if res_idx == 0:
+                self.target_res = (1920, 1080)
+            elif res_idx == 1:
+                self.target_res = (1280, 720)
+            else:
+                self.target_res = (854, 480)
 
         fps_idx = self.fps_combo.currentIndex()
         self.target_fps = 30 if fps_idx == 0 else 60

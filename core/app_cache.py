@@ -130,6 +130,7 @@ class AppCacheManager:
         # 2. Settings & Hardware Cloaking
         settings_data = {
             "camera_identity": CameraCloak.get_current_name(),
+            "orientation": getattr(window, "canvas_orientation", "landscape"),
             "resolution": window.res_combo.currentText(),
             "fps": window.fps_combo.currentText(),
             "audio_device_desc": window.audio_device_combo.currentText(),
@@ -185,14 +186,25 @@ class AppCacheManager:
                 CameraCloak.set_name(saved_identity)
             window.cloak_btn.setText(f"  Identity: {saved_identity}")
 
-        # 2. Resolution
+        # 2. Canvas Orientation
+        saved_orient = settings.get("orientation")
+        if saved_orient in ("landscape", "portrait") and hasattr(window, "_set_canvas_orientation"):
+            window._set_canvas_orientation(saved_orient)
+
+        # 3. Resolution
         saved_res = settings.get("resolution")
         if saved_res:
             idx = window.res_combo.findText(saved_res)
+            if idx < 0:
+                clean_target = saved_res.split("(")[0].strip()
+                for i in range(window.res_combo.count()):
+                    if clean_target in window.res_combo.itemText(i):
+                        idx = i
+                        break
             if idx >= 0:
                 window.res_combo.setCurrentIndex(idx)
 
-        # 3. FPS
+        # 4. FPS
         saved_fps = settings.get("fps")
         if saved_fps:
             idx = window.fps_combo.findText(saved_fps)
