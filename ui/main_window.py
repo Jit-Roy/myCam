@@ -288,8 +288,24 @@ class MainWindow(QMainWindow):
         # Restore cached session state (window geometry, settings, scenes, transforms)
         self._load_cached_state()
 
+        # Initialize pre-warmed virtual camera in standby mode
+        self._init_standby_vcam()
+
         # Start master ticker
         self.master_timer.start()
+
+    def _init_standby_vcam(self):
+        """Initializes and pre-warms the virtual camera in standby mode.
+        Continuously serves Decoy's custom placeholder so browsers (Chrome/Edge/WebRTC)
+        detect the camera immediately without requiring a user toggle or refresh."""
+        try:
+            stream_w, stream_h = self._get_vcam_stream_resolution()
+            if self.vcam_writer:
+                self.vcam_writer.stop()
+            self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
+            self.vcam_writer.start()
+        except Exception as e:
+            print(f"[MainWindow] Standby VCam init note: {e}")
 
     def _load_cached_state(self):
         """Loads and applies cached session state across all studio dimensions."""
@@ -919,9 +935,12 @@ class MainWindow(QMainWindow):
         # Composite scene layers
         qimg, bgr = scene.composite(self.target_res[0], self.target_res[1])
 
-        # Push to Virtual Camera writer if running
-        if self.is_vcam_running and self.vcam_writer:
-            self.vcam_writer.write_frame(bgr)
+        # Push to Virtual Camera writer (Live canvas when active, standby placeholder when idle)
+        if self.vcam_writer:
+            if self.is_vcam_running:
+                self.vcam_writer.write_frame(bgr)
+            else:
+                self.vcam_writer.write_standby_frame()
 
         # Redraw canvas
         self.canvas_widget.update()
@@ -1581,9 +1600,16 @@ class MainWindow(QMainWindow):
         stream_w, stream_h = self._get_vcam_stream_resolution()
         sync_vcam_config(stream_w, stream_h, self.target_fps)
 
-        if self.is_vcam_running:
-            self._stop_vcam()
-            self._start_vcam()
+        if self.vcam_writer and (
+            self.vcam_writer.width != stream_w
+            or self.vcam_writer.height != stream_h
+            or self.vcam_writer.fps != self.target_fps
+        ):
+            was_running = self.is_vcam_running
+            self.vcam_writer.stop()
+            self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
+            self.vcam_writer.start()
+            self.is_vcam_running = was_running
         self._schedule_cache_save()
 
     def _toggle_vcam(self):
@@ -1595,9 +1621,11 @@ class MainWindow(QMainWindow):
     def _start_vcam(self):
         stream_w, stream_h = self._get_vcam_stream_resolution()
         fps = self.target_fps
-        self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=fps)
 
-        if self.vcam_writer.start():
+        if self.vcam_writer is None or not self.vcam_writer.is_active:
+            self._init_standby_vcam()
+
+        if self.vcam_writer and self.vcam_writer.is_active:
             self.is_vcam_running = True
             self.vcam_toggle_btn.setText("  Stop Virtual Camera")
             self.vcam_toggle_btn.setIcon(get_icon("camera-dark", 16))
@@ -1620,7 +1648,6 @@ class MainWindow(QMainWindow):
             if hasattr(self, "aspect_combo"):
                 self.aspect_combo.setEnabled(False)
         else:
-            self.vcam_writer = None
             QMessageBox.warning(
                 self,
                 "Virtual Camera",
@@ -1628,10 +1655,11 @@ class MainWindow(QMainWindow):
                 "Please close or refresh the camera preview in your browser/app, then click Start Virtual Camera again.",
             )
 
-    def _stop_vcam(self):
-        if self.vcam_writer:
-            self.vcam_writer.stop()
-            self.vcam_writer = None
+    def _stop_vcam(self, shutdown: bool = False):
+        if shutdown:
+            if self.vcam_writer:
+                self.vcam_writer.stop()
+                self.vcam_writer = None
 
         self.is_vcam_running = False
         self.vcam_toggle_btn.setText("  Start Virtual Camera")
@@ -1683,7 +1711,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "_cache_save_timer") and self._cache_save_timer.isActive():
             self._cache_save_timer.stop()
         self._save_cached_state()
-        self._stop_vcam()
+        self._stop_vcam(shutdown=True)
         self.master_timer.stop()
         for scene in self.scene_manager.scenes.values():
             scene.close()

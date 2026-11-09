@@ -169,7 +169,27 @@ class DecoyVirtualCamWriter:
         self.p_buf = None
         self.write_counter = 0
         self.is_active = False
+        self.placeholder_nv12 = None
         self._lock = threading.Lock()
+
+    def _prepare_placeholder(self):
+        """Loads assets/driver/placeholder.png and pre-encodes it into NV12 matching self.width x self.height."""
+        try:
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            p_path = os.path.join(base_dir, "assets", "driver", "placeholder.png")
+            if os.path.exists(p_path):
+                img = cv2.imread(p_path)
+                if img is not None:
+                    fitted = fit_image_to_canvas(img, self.width, self.height)
+                    self.placeholder_nv12 = bgr_to_nv12(fitted)
+                    return
+        except Exception as e:
+            print(f"[VirtualCam] Note loading placeholder image: {e}")
+
+        # Fallback to pure black NV12 (Y=0, UV=128)
+        y_black = np.zeros((self.height, self.width), dtype=np.uint8)
+        uv_black = np.full((self.height // 2, self.width), 128, dtype=np.uint8)
+        self.placeholder_nv12 = np.vstack((y_black, uv_black)).tobytes()
 
     def start(self) -> bool:
         """Create named shared memory mapping and initialize header with synchronization."""
@@ -252,11 +272,23 @@ class DecoyVirtualCamWriter:
             # Zero initialize mapping header and active frame buffers
             ctypes.memset(self.p_buf, 0, self.total_size)
 
-            # Write header
+            # Prepare pre-encoded placeholder NV12 frame
+            self._prepare_placeholder()
+
+            # Initialize all 3 triple buffers with placeholder NV12 and valid timestamps
+            now_ts = int(time.time() * 10_000_000)
+            for off in self.buf_offsets:
+                ts_ptr = ctypes.cast(self.p_buf + off, ctypes.POINTER(ctypes.c_uint64))
+                ts_ptr[0] = now_ts
+                dest = self.p_buf + off + 0x20
+                ctypes.memmove(dest, self.placeholder_nv12, len(self.placeholder_nv12))
+
+            # Write header directly in SHARED_QUEUE_STATE_READY so DirectShow is immediately openable
+            self.write_counter = 1
             header = (ctypes.c_uint32 * (self.total_size // 4)).from_address(self.p_buf)
-            header[0] = 0  # write_counter
-            header[1] = 0  # read_counter
-            header[2] = 1  # state: 1 = starting (SHARED_QUEUE_STATE_STARTING)
+            header[0] = self.write_counter  # write_counter
+            header[1] = self.write_counter  # read_counter
+            header[2] = 2  # state: 2 = active/ready (SHARED_QUEUE_STATE_READY)
             header[3] = self.offset0
             header[4] = self.offset1
             header[5] = self.offset2
@@ -268,23 +300,36 @@ class DecoyVirtualCamWriter:
             header[11] = (self.interval >> 32) & 0xFFFFFFFF  # interval high at 0x2c
             kernel32.FlushViewOfFile(self.p_buf, 0x30)
 
-            # Initialize all 3 triple buffers with pure black NV12 (Y=0, UV=128)
-            # In NV12, all zeros decodes as green. UV=128 decodes as pure black.
-            y_black = np.zeros((self.height, self.width), dtype=np.uint8)
-            uv_black = np.full((self.height // 2, self.width), 128, dtype=np.uint8)
-            black_nv12 = np.vstack((y_black, uv_black)).tobytes()
-
-            for off in self.buf_offsets:
-                dest = self.p_buf + off + 0x20
-                ctypes.memmove(dest, black_nv12, len(black_nv12))
-
-            self.write_counter = 0
             self.is_active = True
             print(
-                f"[VirtualCam] Started mapping '{self.width}x{self.height} @ {self.fps}fps' "
+                f"[VirtualCam] Started mapping '{self.width}x{self.height} @ {self.fps}fps' (Ready in standby mode) "
                 f"(size: {self.total_size} bytes, handle: {self.h_map})"
             )
             return True
+
+    def write_standby_frame(self):
+        """Pushes a standby placeholder frame into shared memory to keep DirectShow pipeline continuously alive."""
+        with self._lock:
+            if not self.is_active or not self.p_buf or self.placeholder_nv12 is None:
+                return
+
+            self.write_counter += 1
+            buf_idx = self.write_counter % 3
+
+            # Write timestamp (in 100ns units) at buffer header
+            ts_ptr = ctypes.cast(self.p_buf + self.buf_offsets[buf_idx], ctypes.POINTER(ctypes.c_uint64))
+            ts_ptr[0] = int(time.time() * 10_000_000)
+
+            dest_offset = self.buf_offsets[buf_idx] + 0x20
+            dest_ptr = self.p_buf + dest_offset
+
+            ctypes.memmove(dest_ptr, self.placeholder_nv12, len(self.placeholder_nv12))
+
+            header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
+            header[0] = self.write_counter
+            header[1] = self.write_counter
+            if header[2] != 2:
+                header[2] = 2  # state: 2 = active (SHARED_QUEUE_STATE_READY)
 
     def write_frame(self, bgr_image: np.ndarray):
         """Send a BGR frame into the shared memory."""
