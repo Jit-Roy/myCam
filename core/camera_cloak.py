@@ -46,10 +46,11 @@ HKCR_INSTANCE_PATH = (
 HKCR_CLSID_PATH = rf"CLSID\{CLSID_OBS_VIRTUAL_CAM}"
 
 POPULAR_PRESETS = [
-    "USB2.0 HD UVC WebCam",
-    "Integrated HD Camera",
     "HD Pro Webcam C920",
+    "Integrated HD Camera",
     "HD User Facing Camera",
+    "Logitech Webcam C930e",
+    "FHD Camera",
     "USB Video Device",
     "Decoy Virtual Camera",
 ]
@@ -136,11 +137,13 @@ class CameraCloak:
                 winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_32)
                 winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
 
-            # 2. Set FriendlyName, CLSID, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
+            # 2. Set FriendlyName, CLSID, DevicePath, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
+            # Registering a realistic DevicePath makes the device behave as a genuine hardware camera in Chromium
             prefixes = [
                 r"Software\Classes\CLSID",
                 r"Software\Classes\Wow6432Node\CLSID",
             ]
+            static_device_path = r"\\?\root#media#0001#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
 
             for prefix in prefixes:
                 p_inst = rf"{prefix}\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
@@ -148,6 +151,7 @@ class CameraCloak:
                     winreg.SetValueEx(k1, "FriendlyName", 0, winreg.REG_SZ, clean_name)
                     winreg.SetValueEx(k1, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
                     winreg.SetValueEx(k1, "FilterData", 0, winreg.REG_BINARY, filter_data)
+                    winreg.SetValueEx(k1, "DevicePath", 0, winreg.REG_SZ, static_device_path)
 
             # 3. Attempt to update HKLM (64-bit and 32-bit) if running with admin rights
             for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
@@ -163,6 +167,7 @@ class CameraCloak:
                         winreg.SetValueEx(k_hklm_inst, "FriendlyName", 0, winreg.REG_SZ, clean_name)
                         winreg.SetValueEx(k_hklm_inst, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
                         winreg.SetValueEx(k_hklm_inst, "FilterData", 0, winreg.REG_BINARY, filter_data)
+                        winreg.SetValueEx(k_hklm_inst, "DevicePath", 0, winreg.REG_SZ, static_device_path)
                 except Exception:
                     pass
 
@@ -212,7 +217,7 @@ class CameraCloak:
 
         devices = []
         try:
-            cmd = "Get-PnpDevice -Class Camera | Select-Object -ExpandProperty FriendlyName"
+            cmd = "Get-PnpDevice -Class Camera | Where-Object { $_.Status -eq 'OK' } | Select-Object -ExpandProperty FriendlyName"
             startupinfo = None
             creationflags = 0
             if sys.platform == "win32":
@@ -269,7 +274,7 @@ class CameraCloak:
         """
         CameraCloak.sanitize_placeholder_image()
         current = CameraCloak.get_current_name()
-        if not current or "obs" in current.lower():
+        if not current or "obs" in current.lower() or current == "USB2.0 HD UVC WebCam":
             target_name = "HD Pro Webcam C920"
         else:
             target_name = current
@@ -475,9 +480,10 @@ class CameraCloakDialog(QDialog):
 
         # System Guidance Note
         info_note = QLabel(
-            "System Note: 'Apply Name' immediately broadcasts Windows device notifications "
-            "(WM_DEVICECHANGE) so running browsers (Chrome, Edge) refresh their camera list live. "
-            "If a webpage or app was already actively streaming video, refresh the tab or re-select the device."
+            "Instant Live Update: 'Apply Name' registers the identity directly into Windows and "
+            "immediately broadcasts system notifications (WM_DEVICECHANGE). Browsers (Chrome, Edge) update live.\n\n"
+            "Note: Decoy Studio does NOT need to be restarted. If your browser website was already open, "
+            "simply refresh the webpage (F5) or re-select the camera in the website settings to bind to the new identity."
         )
         info_note.setObjectName("tipLabel")
         info_note.setWordWrap(True)
@@ -495,12 +501,6 @@ class CameraCloakDialog(QDialog):
         btn_row.addWidget(self.restore_btn)
 
         btn_row.addStretch()
-
-        self.apply_restart_btn = QPushButton("Apply && Restart App")
-        self.apply_restart_btn.setObjectName("restartBtn")
-        self.apply_restart_btn.setToolTip("Applies name and immediately restarts Decoy Studio cleanly")
-        self.apply_restart_btn.clicked.connect(self._on_apply_and_restart)
-        btn_row.addWidget(self.apply_restart_btn)
 
         self.apply_btn = QPushButton("Apply Name")
         self.apply_btn.setObjectName("primaryBtn")
@@ -528,29 +528,48 @@ class CameraCloakDialog(QDialog):
             QMessageBox.warning(self, "Invalid Name", "Please enter a valid camera name.")
             return
 
+        # Check for clash with disabled/error physical hardware camera
+        disabled_cams = []
+        try:
+            startupinfo = None
+            creationflags = 0
+            if sys.platform == "win32":
+                creationflags = subprocess.CREATE_NO_WINDOW
+                startupinfo = subprocess.STARTUPINFO()
+                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                startupinfo.wShowWindow = subprocess.SW_HIDE
+
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-PnpDevice -Class Camera | Where-Object { $_.Status -ne 'OK' } | Select-Object -ExpandProperty FriendlyName"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=creationflags,
+                startupinfo=startupinfo,
+            )
+            if res.returncode == 0:
+                disabled_cams = [l.strip().lower() for l in res.stdout.strip().splitlines() if l.strip()]
+        except Exception:
+            pass
+
+        if new_name.lower() in disabled_cams:
+            ret = QMessageBox.warning(
+                self,
+                "Hardware Camera Conflict Warning",
+                f"'{new_name}' matches a physical webcam on your computer that is currently disabled or in an error state in Windows Device Manager.\n\n"
+                "Giving the virtual camera this exact name can cause browsers to attempt opening the disabled hardware device and fail with 'Could not start video source'.\n\n"
+                "We recommend using realistic standalone presets like 'HD Pro Webcam C920' or 'Integrated HD Camera' instead.\n\n"
+                "Do you still want to proceed?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if ret != QMessageBox.Yes:
+                return
+
         if CameraCloak.set_name(new_name):
             self.status_badge.setText(new_name)
             self.name_applied.emit(new_name)
             self.accept()
-        else:
-            QMessageBox.critical(self, "Error", "Failed to update camera registration in registry.")
-
-    def _on_apply_and_restart(self):
-        new_name = self.name_edit.text().strip()
-        if not new_name:
-            QMessageBox.warning(self, "Invalid Name", "Please enter a valid camera name.")
-            return
-
-        if CameraCloak.set_name(new_name):
-            self.status_badge.setText(new_name)
-            self.name_applied.emit(new_name)
-            self.accept()
-            # Clean restart of Decoy Studio
-            python_exe = sys.executable
-            main_script = os.path.join(_BASE_DIR, "main.py")
-            if os.path.exists(main_script):
-                subprocess.Popen([python_exe, main_script], cwd=_BASE_DIR)
-                QApplication.quit()
         else:
             QMessageBox.critical(self, "Error", "Failed to update camera registration in registry.")
 
