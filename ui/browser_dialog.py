@@ -21,7 +21,7 @@ if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
 
 from typing import Optional
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QImage
 from PySide6.QtWidgets import (
     QDialog,
     QWidget,
@@ -40,6 +40,14 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineSettings
 
 from ui.icon_provider import get_icon
+
+HAS_WEBVIEW2 = False
+try:
+    from qtwebview2 import QtWebView2Widget
+    from qtwebview2 import _dotnet_bridge as dotnet
+    HAS_WEBVIEW2 = True
+except Exception:
+    HAS_WEBVIEW2 = False
 
 DEFAULT_CSS = (
     "::-webkit-scrollbar { width: 8px; height: 8px; }\n"
@@ -259,7 +267,10 @@ class BrowserPropertiesDialog(QDialog):
 
 
 class BrowserInteractDialog(QDialog):
-    """OBS-Style Live Interaction Window allowing direct clicks and typing on the active browser layer."""
+    """OBS-Style Live Interaction Window allowing direct clicks and typing on the active browser layer.
+    Powered by Microsoft Edge WebView2 (Chromium with full H.264/AAC hardware codecs)
+    with seamless fallback to QWebEngineView.
+    """
     url_navigated = Signal(str)
 
     def __init__(self, name: str, url: str, width: int, height: int, parent=None):
@@ -340,6 +351,13 @@ class BrowserInteractDialog(QDialog):
         )
 
         self.is_open = False
+        self.engine_type = "webengine"
+        self._webview2_ready = False
+        self._capture_in_flight = False
+        self._capture_task = None
+        self._capture_stream = None
+        self._latest_qimage: Optional[QImage] = None
+        self.custom_css: str = ""
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -389,40 +407,182 @@ class BrowserInteractDialog(QDialog):
 
         c_layout.addWidget(title_bar)
 
-        # Embedded Chromium WebEngine View
-        self.web_view = QWebEngineView(self.container)
-        self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.web_view.page().setBackgroundColor(Qt.transparent)
+        # Initialize Browser Engine (WebView2 with H.264 / AAC codecs or WebEngine fallback)
+        self.web_view = None
+        if HAS_WEBVIEW2:
+            try:
+                self.web_view = QtWebView2Widget(
+                    url=url,
+                    user_agent=(
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+                    ),
+                    transparent=True,
+                    lazyload=False,
+                    parent=self.container,
+                )
+                self.engine_type = "webview2"
+                self.web_view.bridge.initialization_done.connect(self._on_webview2_initialized)
+            except Exception as e:
+                print(f"[BrowserInteractDialog] WebView2 initialization failed: {e}, falling back to WebEngine.")
+                self.web_view = None
 
-        # Configure media and web capability settings
-        settings = self.web_view.settings()
-        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.AllowRunningInsecureContent, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
+        if self.web_view is None:
+            # Fallback to Chromium WebEngine
+            self.engine_type = "webengine"
+            self.web_view = QWebEngineView(self.container)
+            self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
+            self.web_view.page().setBackgroundColor(Qt.transparent)
 
-        # Set modern desktop Chrome user agent so streaming CDNs don't block embedded Qt webview
-        profile = self.web_view.page().profile()
-        profile.setHttpUserAgent(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-        )
+            # Configure media and web capability settings
+            settings = self.web_view.settings()
+            settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.AllowRunningInsecureContent, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
 
-        self.web_view.resize(width, height)
-        self.web_view.setUrl(QUrl.fromUserInput(url) if url else QUrl("about:blank"))
-        self.web_view.urlChanged.connect(self._on_url_changed)
+            # Set modern desktop Chrome user agent
+            profile = self.web_view.page().profile()
+            profile.setHttpUserAgent(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+            )
+
+            self.web_view.resize(width, height)
+            self.web_view.setUrl(QUrl.fromUserInput(url) if url else QUrl("about:blank"))
+            self.web_view.urlChanged.connect(self._on_url_changed)
 
         c_layout.addWidget(self.web_view, stretch=1)
         root_layout.addWidget(self.container)
 
-        # Map offscreen and show so Chromium renders continuously
+        # Map offscreen and show so browser engine renders continuously
         self.setGeometry(-20000, -20000, dlg_w, dlg_h)
         self.show()
+
+    def _on_webview2_initialized(self, success: bool, err: str):
+        if not success:
+            print(f"[BrowserInteractDialog] WebView2 init error: {err}")
+            return
+        self._webview2_ready = True
+        try:
+            core = self.web_view._webview.CoreWebView2
+            core.SourceChanged += self._on_webview2_source_changed
+            core.DocumentTitleChanged += self._on_webview2_title_changed
+            if self.custom_css:
+                self.inject_css(self.custom_css)
+        except Exception as e:
+            print(f"[BrowserInteractDialog] Error attaching WebView2 event listeners: {e}")
+
+    def _on_webview2_source_changed(self, sender, args):
+        try:
+            uri_str = str(sender.Source)
+            if uri_str and not self.addr_bar.hasFocus():
+                self.addr_bar.setText(uri_str)
+            self.url_navigated.emit(uri_str)
+        except Exception:
+            pass
+
+    def _on_webview2_title_changed(self, sender, args):
+        try:
+            t = str(sender.DocumentTitle)
+            if t and hasattr(self, "title_lbl"):
+                self.title_lbl.setText(f"Interact: {t}")
+        except Exception:
+            pass
+
+    def inject_css(self, css: str):
+        """Injects custom CSS (e.g. sleek dark scrollbars) into the web document."""
+        self.custom_css = css
+        if not css or not self.web_view:
+            return
+
+        cleaned_css = (
+            css.replace("overflow: hidden;", "")
+            .replace("overflow: hidden", "")
+            .replace("overflow:hidden;", "")
+            .replace("overflow:hidden", "")
+            .strip()
+        )
+        if not cleaned_css:
+            return
+
+        import json
+        escaped_css = json.dumps(cleaned_css)
+        js = f"""
+        (function() {{
+            var style = document.getElementById('decoy-custom-css');
+            if (!style) {{
+                style = document.createElement('style');
+                style.id = 'decoy-custom-css';
+                (document.head || document.documentElement).appendChild(style);
+            }}
+            style.textContent = {escaped_css};
+        }})();
+        """
+        if self.engine_type == "webview2":
+            self.web_view.evaluate_js(js)
+        elif hasattr(self.web_view, "page"):
+            self.web_view.page().runJavaScript(js)
+
+    def request_frame_capture(self) -> Optional[QImage]:
+        """Non-blocking frame capture directly from Chromium compositor."""
+        if self.engine_type != "webview2":
+            try:
+                pix = self.web_view.grab()
+                if not pix.isNull():
+                    return pix.toImage()
+            except Exception:
+                pass
+            return None
+
+        if not self._webview2_ready or not self.web_view or not self.web_view._webview:
+            return self._latest_qimage
+
+        # Check if an asynchronous capture is already in-flight
+        if self._capture_in_flight:
+            if self._capture_task and self._capture_task.IsCompleted:
+                try:
+                    raw_bytes = bytes(self._capture_stream.ToArray())
+                    qimg = QImage.fromData(raw_bytes)
+                    if not qimg.isNull():
+                        self._latest_qimage = qimg
+                except Exception:
+                    pass
+                finally:
+                    self._capture_in_flight = False
+                    self._capture_stream = None
+                    self._capture_task = None
+            return self._latest_qimage
+
+        # Launch new asynchronous capture
+        try:
+            from qtwebview2 import _dotnet_bridge as dotnet
+            self._capture_stream = dotnet.System_.IO.MemoryStream()
+            format_png = dotnet.Core.CoreWebView2CapturePreviewImageFormat.Png
+            self._capture_task = self.web_view._webview.CoreWebView2.CapturePreviewAsync(
+                format_png, self._capture_stream
+            )
+            self._capture_in_flight = True
+        except Exception:
+            self._capture_in_flight = False
+
+        return self._latest_qimage
+
+    def set_muted(self, muted: bool):
+        """Mutes or unmutes browser audio."""
+        if self.engine_type == "webview2":
+            try:
+                if self.web_view and self.web_view._webview and self.web_view._webview.CoreWebView2:
+                    self.web_view._webview.CoreWebView2.IsMuted = muted
+            except Exception:
+                pass
+        elif self.web_view and hasattr(self.web_view, "page") and hasattr(self.web_view.page(), "setAudioMuted"):
+            self.web_view.page().setAudioMuted(muted)
 
     def show_interact(self):
         """Brings the live interaction window onto the screen in front of the user."""
@@ -440,7 +600,7 @@ class BrowserInteractDialog(QDialog):
         self.web_view.setFocus()
 
     def hide_interact(self):
-        """Moves window back offscreen so Chromium keeps rendering continuously."""
+        """Moves window back offscreen so browser keeps rendering continuously."""
         self.is_open = False
         self.move(-20000, -20000)
 
@@ -483,11 +643,27 @@ class BrowserInteractDialog(QDialog):
             url_str = f"https://{raw_text}"
         else:
             url_str = raw_text
-        qurl = QUrl.fromUserInput(url_str)
-        if qurl.isValid():
-            self.addr_bar.setText(qurl.toString())
-            self.web_view.load(qurl)
-            self.web_view.setFocus()
+
+        self.addr_bar.setText(url_str)
+        if self.engine_type == "webview2":
+            self.web_view.load_url(url_str)
+        else:
+            qurl = QUrl.fromUserInput(url_str)
+            if qurl.isValid():
+                self.web_view.load(qurl)
+        self.web_view.setFocus()
+        self.url_navigated.emit(url_str)
 
     def _reload(self):
         self.web_view.reload()
+
+    def destroy_dialog(self):
+        """Completely disposes browser resources on scene item removal."""
+        self.hide()
+        if self.engine_type == "webview2" and self.web_view:
+            try:
+                self.web_view.close()
+            except Exception:
+                pass
+        self.deleteLater()
+

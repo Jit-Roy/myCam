@@ -190,12 +190,16 @@ class MediaItem(QObject):
                 parent=parent_widget,
             )
             self.web_view = self.interact_dialog.web_view
-            self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
-            self.web_view.page().setBackgroundColor(Qt.transparent)
-            self._is_browser_loading = False
-            self.web_view.loadStarted.connect(self._on_browser_load_started)
-            self.web_view.loadFinished.connect(self._on_browser_load_finished)
+            self.engine_type = getattr(self.interact_dialog, "engine_type", "webengine")
+
+            if self.engine_type == "webengine" and self.web_view:
+                self._is_browser_loading = False
+                self.web_view.loadStarted.connect(self._on_browser_load_started)
+                self.web_view.loadFinished.connect(self._on_browser_load_finished)
+
             self.interact_dialog.url_navigated.connect(self._on_browser_url_navigated)
+            if self.custom_css:
+                self.interact_dialog.inject_css(self.custom_css)
 
             # Initialize initial transparent frame
             self.current_qimage = QImage(self.native_width, self.native_height, QImage.Format.Format_ARGB32_Premultiplied)
@@ -323,39 +327,41 @@ class MediaItem(QObject):
         """Mute / Unmute audio."""
         if self.audio_output:
             self.audio_output.setMuted(muted)
-        if self.web_view and hasattr(self.web_view.page(), "setAudioMuted"):
+        if self.interact_dialog:
+            self.interact_dialog.set_muted(muted)
+        elif self.web_view and hasattr(self.web_view, "page") and hasattr(self.web_view.page(), "setAudioMuted"):
             self.web_view.page().setAudioMuted(muted)
 
     def _inject_custom_css(self):
         """Injects custom CSS (e.g. sleek dark scrollbars) into the loaded web document."""
-        if not self.web_view or not self.custom_css:
-            return
+        if self.interact_dialog:
+            self.interact_dialog.inject_css(self.custom_css)
+        elif self.web_view and hasattr(self.web_view, "page"):
+            cleaned_css = (
+                self.custom_css
+                .replace("overflow: hidden;", "")
+                .replace("overflow: hidden", "")
+                .replace("overflow:hidden;", "")
+                .replace("overflow:hidden", "")
+                .strip()
+            )
+            if not cleaned_css:
+                return
 
-        cleaned_css = (
-            self.custom_css
-            .replace("overflow: hidden;", "")
-            .replace("overflow: hidden", "")
-            .replace("overflow:hidden;", "")
-            .replace("overflow:hidden", "")
-            .strip()
-        )
-        if not cleaned_css:
-            return
-
-        import json
-        escaped_css = json.dumps(cleaned_css)
-        js = f"""
-        (function() {{
-            var style = document.getElementById('decoy-custom-css');
-            if (!style) {{
-                style = document.createElement('style');
-                style.id = 'decoy-custom-css';
-                (document.head || document.documentElement).appendChild(style);
-            }}
-            style.textContent = {escaped_css};
-        }})();
-        """
-        self.web_view.page().runJavaScript(js)
+            import json
+            escaped_css = json.dumps(cleaned_css)
+            js = f"""
+            (function() {{
+                var style = document.getElementById('decoy-custom-css');
+                if (!style) {{
+                    style = document.createElement('style');
+                    style.id = 'decoy-custom-css';
+                    (document.head || document.documentElement).appendChild(style);
+                }}
+                style.textContent = {escaped_css};
+            }})();
+            """
+            self.web_view.page().runJavaScript(js)
 
     def _on_browser_load_started(self):
         self._is_browser_loading = True
@@ -379,7 +385,7 @@ class MediaItem(QObject):
 
     def update_browser_frame(self):
         """Grabs the offscreen Chromium rendered frame with alpha transparency."""
-        if self.item_type != "browser" or not self.web_view:
+        if self.item_type != "browser" or not self.interact_dialog:
             return
 
         import time
@@ -400,10 +406,15 @@ class MediaItem(QObject):
         self._last_browser_grab = now
 
         try:
-            pix = self.web_view.grab()
-            if not pix.isNull():
-                self.current_qimage = pix.toImage()
+            qimg = self.interact_dialog.request_frame_capture()
+            if qimg and not qimg.isNull():
+                self.current_qimage = qimg
                 self.frame_updated.emit()
+            elif getattr(self.interact_dialog, "engine_type", "") != "webview2" and self.web_view:
+                pix = self.web_view.grab()
+                if not pix.isNull():
+                    self.current_qimage = pix.toImage()
+                    self.frame_updated.emit()
         except Exception as e:
             print(f"[MediaItem] Browser frame grab error: {e}")
 
@@ -421,12 +432,17 @@ class MediaItem(QObject):
         self.native_height = h
         self.custom_css = custom_css
 
-        if self.web_view:
-            self.web_view.resize(w, h)
-            self.web_view.setUrl(QUrl(url))
         if self.interact_dialog:
             self.interact_dialog.addr_bar.setText(url)
             self.interact_dialog.resize(max(400, min(1280, w)), max(300, min(800, h)))
+            if getattr(self.interact_dialog, "engine_type", "") == "webview2":
+                self.interact_dialog.web_view.load_url(url)
+                self.interact_dialog.inject_css(custom_css)
+            else:
+                if self.web_view:
+                    self.web_view.resize(w, h)
+                    self.web_view.setUrl(QUrl.fromUserInput(url))
+                    self._inject_custom_css()
 
         self._last_browser_grab = 0.0
         self.frame_updated.emit()
@@ -441,8 +457,7 @@ class MediaItem(QObject):
             self.player = None
         if self.interact_dialog:
             try:
-                self.interact_dialog.close()
-                self.interact_dialog.deleteLater()
+                self.interact_dialog.destroy_dialog()
             except Exception:
                 pass
             self.interact_dialog = None
