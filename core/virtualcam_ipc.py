@@ -65,6 +65,24 @@ kernel32.UnmapViewOfFile.restype = wintypes.BOOL
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CloseHandle.restype = wintypes.BOOL
 
+class MEMORY_BASIC_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("BaseAddress", ctypes.c_void_p),
+        ("AllocationBase", ctypes.c_void_p),
+        ("AllocationProtect", wintypes.DWORD),
+        ("PartitionId", wintypes.WORD),
+        ("RegionSize", ctypes.c_size_t),
+        ("State", wintypes.DWORD),
+        ("Protect", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+    ]
+
+kernel32.VirtualQuery.argtypes = [ctypes.c_void_p, ctypes.POINTER(MEMORY_BASIC_INFORMATION), ctypes.c_size_t]
+kernel32.VirtualQuery.restype = ctypes.c_size_t
+
+# Fixed 32MB capacity prevents Windows named shared memory resize errors across aspect ratios
+MAX_MAPPING_CAPACITY = 32 * 1024 * 1024
+
 
 def sync_vcam_config(width: int, height: int, fps: int = 30):
     """
@@ -120,6 +138,7 @@ class DecoyVirtualCamWriter:
         self.offset1 = (self.frame_size + 0x9F) & ~0x1F
         self.offset2 = (self.frame_size + 0x3F + self.offset1) & ~0x1F
         self.total_size = (self.frame_size + 0x3F + self.offset2) & ~0x1F
+        self.capacity = max(MAX_MAPPING_CAPACITY, self.total_size)
 
         self.buf_offsets = [self.offset0, self.offset1, self.offset2]
 
@@ -138,40 +157,49 @@ class DecoyVirtualCamWriter:
             # Synchronize DirectShow filter config file before starting
             sync_vcam_config(self.width, self.height, self.fps)
 
-            # Defensive cleanup if another handle/mapping already exists
+            # Create or open file mapping with generous capacity to accommodate all resolutions
             h_map = kernel32.CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
                 None,
                 PAGE_READWRITE,
                 0,
-                self.total_size,
+                self.capacity,
                 "OBSVirtualCamVideo",
             )
             ERROR_ALREADY_EXISTS = 183
             if ctypes.GetLastError() == ERROR_ALREADY_EXISTS and h_map:
                 # Existing mapping was held open by a reader or stale process.
-                # Signal stop (state=3) and allow 100ms for reader to unmap before creating fresh mapping.
+                # Verify whether the existing mapping is large enough for the current resolution.
                 p_temp = kernel32.MapViewOfFile(h_map, FILE_MAP_ALL_ACCESS, 0, 0, 0)
                 if p_temp:
-                    try:
-                        hdr = (ctypes.c_uint32 * 3).from_address(p_temp)
-                        hdr[2] = 3
-                        kernel32.FlushViewOfFile(p_temp, 0)
-                    except Exception:
-                        pass
-                    time.sleep(0.10)
-                    kernel32.UnmapViewOfFile(p_temp)
-                kernel32.CloseHandle(h_map)
-                time.sleep(0.02)
-                # Re-attempt clean creation
-                h_map = kernel32.CreateFileMappingW(
-                    INVALID_HANDLE_VALUE,
-                    None,
-                    PAGE_READWRITE,
-                    0,
-                    self.total_size,
-                    "OBSVirtualCamVideo",
-                )
+                    mbi = MEMORY_BASIC_INFORMATION()
+                    kernel32.VirtualQuery(ctypes.c_void_p(p_temp), ctypes.byref(mbi), ctypes.sizeof(mbi))
+                    if mbi.RegionSize < self.total_size:
+                        # Existing mapping is too small! Signal stop (state=3) and request release.
+                        try:
+                            hdr = (ctypes.c_uint32 * 3).from_address(p_temp)
+                            hdr[2] = 3
+                            kernel32.FlushViewOfFile(p_temp, 0)
+                        except Exception:
+                            pass
+                        kernel32.UnmapViewOfFile(p_temp)
+                        kernel32.CloseHandle(h_map)
+                        # Broadcast device change to prompt reader to release handle
+                        try:
+                            ctypes.windll.user32.SendNotifyMessageW(0xFFFF, 0x0219, 0x0007, 0)
+                        except Exception:
+                            pass
+                        time.sleep(0.15)
+                        h_map = kernel32.CreateFileMappingW(
+                            INVALID_HANDLE_VALUE,
+                            None,
+                            PAGE_READWRITE,
+                            0,
+                            self.capacity,
+                            "OBSVirtualCamVideo",
+                        )
+                    else:
+                        kernel32.UnmapViewOfFile(p_temp)
 
             self.h_map = h_map
             if not self.h_map:
@@ -179,7 +207,7 @@ class DecoyVirtualCamWriter:
                 return False
 
             self.p_buf = kernel32.MapViewOfFile(
-                self.h_map, FILE_MAP_ALL_ACCESS, 0, 0, self.total_size
+                self.h_map, FILE_MAP_ALL_ACCESS, 0, 0, 0
             )
             if not self.p_buf:
                 kernel32.CloseHandle(self.h_map)
@@ -187,7 +215,18 @@ class DecoyVirtualCamWriter:
                 print(f"[VirtualCam] Failed to map view. Error: {ctypes.GetLastError()}")
                 return False
 
-            # Zero initialize mapping header
+            # Verify actual mapped region size satisfies required buffer
+            mbi = MEMORY_BASIC_INFORMATION()
+            kernel32.VirtualQuery(ctypes.c_void_p(self.p_buf), ctypes.byref(mbi), ctypes.sizeof(mbi))
+            if mbi.RegionSize < self.total_size:
+                print(f"[VirtualCam] Mapped buffer ({mbi.RegionSize} bytes) is smaller than required ({self.total_size} bytes).")
+                kernel32.UnmapViewOfFile(self.p_buf)
+                kernel32.CloseHandle(self.h_map)
+                self.p_buf = None
+                self.h_map = None
+                return False
+
+            # Zero initialize mapping header and active frame buffers
             ctypes.memset(self.p_buf, 0, self.total_size)
 
             # Write header

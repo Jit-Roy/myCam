@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QSpinBox,
     QInputDialog,
+    QMessageBox,
     QSlider,
     QMenu,
     QScrollArea,
@@ -1596,6 +1597,14 @@ class MainWindow(QMainWindow):
             self.fps_combo.setEnabled(False)
             if hasattr(self, "aspect_combo"):
                 self.aspect_combo.setEnabled(False)
+        else:
+            self.vcam_writer = None
+            QMessageBox.warning(
+                self,
+                "Virtual Camera",
+                "Could not start virtual camera. Another application (such as a browser or video call) may be locking an older camera stream.\n\n"
+                "Please close or refresh the camera preview in your browser/app, then click Start Virtual Camera again.",
+            )
 
     def _stop_vcam(self):
         if self.vcam_writer:
