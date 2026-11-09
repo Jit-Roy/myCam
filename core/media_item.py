@@ -338,6 +338,11 @@ class MediaItem(QObject):
             self._inject_custom_css()
         self._last_browser_grab = 0.0
         self.update_browser_frame()
+        # Ensure frame grab updates after dynamic JavaScript/CSS settles
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(200, self.update_browser_frame)
+        QTimer.singleShot(800, self.update_browser_frame)
+        QTimer.singleShot(2000, self.update_browser_frame)
 
     def update_browser_frame(self):
         """Grabs the offscreen Chromium rendered frame with alpha transparency."""
@@ -362,9 +367,7 @@ class MediaItem(QObject):
     def open_interact_window(self):
         """Opens OBS-style live interaction window for clicking and typing on the webpage."""
         if self.interact_dialog:
-            self.interact_dialog.show()
-            self.interact_dialog.raise_()
-            self.interact_dialog.activateWindow()
+            self.interact_dialog.show_interact()
 
     def update_browser_settings(self, url: str, w: int, h: int, custom_css: str):
         """Updates browser URL, dimensions, and custom CSS dynamically."""

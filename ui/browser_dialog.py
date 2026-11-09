@@ -227,8 +227,11 @@ class BrowserPropertiesDialog(QDialog):
         self.accept()
 
     def get_values(self):
+        url = self.url_edit.text().strip()
+        if url and not (url.startswith("http://") or url.startswith("https://") or url.startswith("file:///")):
+            url = f"https://{url}"
         return {
-            "url": self.url_edit.text().strip(),
+            "url": url,
             "width": self.w_spin.value(),
             "height": self.h_spin.value(),
             "custom_css": self.css_edit.toPlainText().strip(),
@@ -243,7 +246,7 @@ class BrowserInteractDialog(QDialog):
         self.setWindowTitle(f"Interact - {name}")
         self.setMinimumSize(max(400, min(1280, width)), max(300, min(800, height)))
         self.resize(max(400, min(1280, width)), max(300, min(800, height)))
-        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
         self.setStyleSheet(
             """
             QDialog {
@@ -327,7 +330,7 @@ class BrowserInteractDialog(QDialog):
         close_btn = QPushButton("\uE8BB")
         close_btn.setObjectName("dialogCloseBtn")
         close_btn.setToolTip("Close interaction window")
-        close_btn.clicked.connect(self.hide)
+        close_btn.clicked.connect(self.hide_interact)
         tb_layout.addWidget(close_btn)
 
         root_layout.addWidget(title_bar)
@@ -342,9 +345,30 @@ class BrowserInteractDialog(QDialog):
 
         root_layout.addWidget(self.web_view, stretch=1)
 
+        # Map offscreen and show so Chromium renders continuously
+        self.setGeometry(-20000, -20000, max(400, min(1280, width)), max(300, min(800, height)))
+        self.show()
+
+    def show_interact(self):
+        """Brings the live interaction window onto the screen in front of the user."""
+        parent = self.parent()
+        if parent:
+            p_geom = parent.geometry()
+            x = p_geom.x() + max(30, (p_geom.width() - self.width()) // 2)
+            y = p_geom.y() + max(40, (p_geom.height() - self.height()) // 2)
+            self.move(x, y)
+        else:
+            self.move(100, 100)
+        self.raise_()
+        self.activateWindow()
+
+    def hide_interact(self):
+        """Moves window back offscreen so Chromium keeps rendering continuously."""
+        self.move(-20000, -20000)
+
     def closeEvent(self, event):
         event.ignore()
-        self.hide()
+        self.hide_interact()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and event.position().y() <= 34:

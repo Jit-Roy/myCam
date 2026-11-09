@@ -841,9 +841,14 @@ class MainWindow(QMainWindow):
         if not scene:
             return
 
-        # Advance video frames in active scene
+        # Advance video frames in active scene if playing
         if self.is_all_playing:
             scene.update_all_videos()
+        else:
+            # Even when video playback is paused, live browser sources must keep streaming
+            for item in scene.items:
+                if item.item_type == "browser" and item.visible:
+                    item.update_browser_frame()
 
         # Composite scene layers
         qimg, bgr = scene.composite(self.target_res[0], self.target_res[1])
