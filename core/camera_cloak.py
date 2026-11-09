@@ -242,14 +242,14 @@ class CameraCloakDialog(QDialog):
         self.setStyleSheet(
             """
             QDialog {
-                background-color: #0d0e12;
-                border: 1px solid #282a36;
+                background-color: #000000;
+                border: 1px solid #1c1c1c;
                 border-radius: 6px;
-                color: #e4e4e7;
+                color: #ffffff;
             }
             QWidget#dialogTitleBar {
                 background-color: #000000;
-                border-bottom: 1px solid #1c1d25;
+                border-bottom: 1px solid #181818;
                 border-top-left-radius: 5px;
                 border-top-right-radius: 5px;
             }
@@ -258,6 +258,15 @@ class CameraCloakDialog(QDialog):
                 color: #ffffff;
                 border: none;
                 border-top-right-radius: 5px;
+                padding: 0px;
+                margin: 0px;
+                min-width: 38px;
+                max-width: 38px;
+                min-height: 32px;
+                max-height: 32px;
+                font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+                font-size: 9px;
+                font-weight: normal;
             }
             QPushButton#titleBarCloseBtn:hover {
                 background-color: #e81123;
@@ -268,74 +277,73 @@ class CameraCloakDialog(QDialog):
                 color: #ffffff;
             }
             QLabel {
-                color: #d4d4d8;
+                color: #cccccc;
                 font-size: 11px;
             }
             QLabel#descLabel {
-                color: #8b8e9c;
+                color: #888888;
                 font-size: 11px;
                 line-height: 1.4;
             }
             QLabel#tipLabel {
-                color: #7b7e8d;
+                color: #888888;
                 font-size: 10.5px;
-                background-color: #121318;
-                border: 1px solid #1f212a;
+                background-color: #0d0d0d;
+                border: 1px solid #1a1a1a;
                 border-radius: 4px;
                 padding: 8px 10px;
                 line-height: 1.4;
             }
             QLabel#statusBadge {
-                background-color: #171820;
+                background-color: #141414;
                 color: #ffffff;
-                border: 1px solid #363946;
+                border: 1px solid #222222;
                 border-radius: 4px;
                 padding: 4px 8px;
                 font-weight: 700;
                 font-size: 11px;
             }
             QComboBox, QLineEdit {
-                background-color: #15161c;
+                background-color: #141414;
                 color: #ffffff;
-                border: 1px solid #282a36;
+                border: 1px solid #222222;
                 border-radius: 4px;
-                padding: 6px;
+                padding: 6px 10px;
                 font-size: 11px;
             }
             QComboBox:focus, QLineEdit:focus {
-                border-color: #555866;
+                border-color: #444444;
             }
             QPushButton {
-                background-color: #1c1e26;
+                background-color: #181818;
                 color: #ffffff;
-                border: 1px solid #2e313e;
+                border: none;
                 border-radius: 4px;
                 padding: 6px 12px;
                 font-weight: 600;
                 font-size: 11px;
             }
             QPushButton:hover {
-                background-color: #272a36;
-                border-color: #424658;
+                background-color: #282828;
             }
             QPushButton#primaryBtn {
                 background-color: #ffffff;
                 color: #000000;
-                border: 1px solid #ffffff;
+                border: none;
                 font-weight: 700;
             }
             QPushButton#primaryBtn:hover {
                 background-color: #e4e4e7;
             }
             QPushButton#restartBtn {
-                background-color: #181921;
+                background-color: #181818;
                 color: #ffffff;
-                border: 1px solid #383b4b;
+                border: 1px solid #282828;
                 font-weight: 600;
             }
             QPushButton#restartBtn:hover {
-                background-color: #242633;
-                border-color: #52566b;
+                background-color: #242424;
+                border-color: #383838;
             }
         """
         )
@@ -359,10 +367,10 @@ class CameraCloakDialog(QDialog):
 
         self.btn_close = QPushButton("\uE8BB")
         self.btn_close.setObjectName("titleBarCloseBtn")
-        self.btn_close.setFixedSize(46, 32)
-        font_icons = QFont("Segoe Fluent Icons", 10)
+        self.btn_close.setFixedSize(38, 32)
+        font_icons = QFont("Segoe Fluent Icons", 9)
         if not font_icons.exactMatch():
-            font_icons = QFont("Segoe MDL2 Assets", 10)
+            font_icons = QFont("Segoe MDL2 Assets", 9)
         self.btn_close.setFont(font_icons)
         self.btn_close.setToolTip("Close")
         self.btn_close.clicked.connect(self.reject)

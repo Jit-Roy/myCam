@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QSlider,
     QMenu,
+    QScrollArea,
 )
 
 from core.virtualcam_ipc import DecoyVirtualCamWriter
@@ -410,10 +411,10 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(upper_layout, stretch=1)
 
         # ================= Media Playback & Seeking Controls (OBS-Style) =================
-        media_bar = QFrame()
+        media_bar = QWidget()
         media_bar.setObjectName("mediaBar")
         media_bar_layout = QHBoxLayout(media_bar)
-        media_bar_layout.setContentsMargins(12, 6, 12, 6)
+        media_bar_layout.setContentsMargins(0, 4, 0, 4)
         media_bar_layout.setSpacing(10)
 
         self.media_play_btn = QPushButton()
@@ -605,7 +606,7 @@ class MainWindow(QMainWindow):
         # Subtle Vertical Divider between stacks
         divider = QFrame()
         divider.setFrameShape(QFrame.VLine)
-        divider.setStyleSheet("background-color: #20222a;")
+        divider.setStyleSheet("background-color: #181818;")
         divider.setFixedWidth(1)
 
         # Right Stack: Action buttons in one vertical stack, aligned with Controls & Output above
@@ -657,6 +658,21 @@ class MainWindow(QMainWindow):
         self.flip_v_btn.setCursor(Qt.PointingHandCursor)
         self.flip_v_btn.setToolTip("Flip Vertical: Mirror layer vertically across center")
 
+        # Enforce strict fixed heights on all inputs & buttons so they NEVER shrink when resized
+        for spin in [self.pos_x_spin, self.pos_y_spin, self.width_spin, self.height_spin, self.rot_spin]:
+            spin.setFixedHeight(26)
+
+        for btn in [
+            self.fit_screen_btn,
+            self.stretch_screen_btn,
+            self.center_btn,
+            self.center_h_btn,
+            self.center_v_btn,
+            self.flip_h_btn,
+            self.flip_v_btn,
+        ]:
+            btn.setFixedHeight(26)
+
         right_layout.addWidget(self.fit_screen_btn)
         right_layout.addWidget(self.stretch_screen_btn)
         right_layout.addWidget(self.center_btn)
@@ -670,7 +686,19 @@ class MainWindow(QMainWindow):
         stacks_layout.addWidget(divider)
         stacks_layout.addWidget(right_container)
 
-        transform_layout.addLayout(stacks_layout)
+        # Wrap in QScrollArea so resizing triggers scrolling instead of shrinking button heights
+        transform_scroll = QScrollArea()
+        transform_scroll.setWidgetResizable(True)
+        transform_scroll.setFrameShape(QFrame.NoFrame)
+        transform_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        transform_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        transform_content = QWidget()
+        transform_content.setObjectName("transformContent")
+        transform_content.setLayout(stacks_layout)
+        transform_scroll.setWidget(transform_content)
+
+        transform_layout.addWidget(transform_scroll, stretch=1)
 
         bottom_dock.addWidget(transform_frame, stretch=5)
 
@@ -1473,51 +1501,52 @@ class MainWindow(QMainWindow):
             h = self.height()
             b = self.BORDER_WIDTH
 
-            # 1. Native border resizing (including outward top-side resizing)
-            if not self.isMaximized():
-                if ly <= b:
+            # 1. Custom Title Bar Area & Caption Buttons
+            # Check caption buttons FIRST so top and rightmost pixels trigger Close/Maximize/Minimize without gap
+            if hasattr(self, "title_bar") and ly < self.title_bar.height():
+                tb_pos = self.title_bar.mapFrom(self, QPoint(int(lx), int(ly)))
+
+                # Close Button Zone: Covers all the way to the top and rightmost screen pixels
+                btn_close_w = self.btn_close.width() if hasattr(self, "btn_close") else 46
+                if hasattr(self, "btn_close") and (self.btn_close.geometry().contains(tb_pos) or lx >= w - btn_close_w):
                     self._set_max_btn_hover(False)
+                    return True, HTCLIENT
+
+                # Maximize Button Zone: Returns HTMAXBUTTON to trigger Win11 Snap Layouts flyout
+                if hasattr(self, "btn_maximize") and self.btn_maximize.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(True)
+                    return True, HTMAXBUTTON
+
+                # Minimize Button Zone
+                if hasattr(self, "btn_minimize") and self.btn_minimize.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(False)
+                    return True, HTCLIENT
+
+                self._set_max_btn_hover(False)
+
+                # Top resize border for non-button title bar area
+                if not self.isMaximized() and ly <= b:
                     if lx <= b:
                         return True, HTTOPLEFT
-                    if lx >= w - b:
-                        return True, HTTOPRIGHT
                     return True, HTTOP
+
+                # Anywhere else on title bar is draggable window caption
+                return True, HTCAPTION
+
+            # 2. Native border resizing for non-titlebar edges
+            self._set_max_btn_hover(False)
+            if not self.isMaximized():
                 if ly >= h - b:
-                    self._set_max_btn_hover(False)
                     if lx <= b:
                         return True, HTBOTTOMLEFT
                     if lx >= w - b:
                         return True, HTBOTTOMRIGHT
                     return True, HTBOTTOM
                 if lx <= b:
-                    self._set_max_btn_hover(False)
                     return True, HTLEFT
                 if lx >= w - b:
-                    self._set_max_btn_hover(False)
                     return True, HTRIGHT
 
-            # 2. Custom Title Bar Area
-            if hasattr(self, "title_bar") and ly < self.title_bar.height():
-                tb_pos = self.title_bar.mapFromParent(QPoint(int(lx), int(ly)))
-                if hasattr(self, "btn_close") and self.btn_close.geometry().contains(tb_pos):
-                    self._set_max_btn_hover(False)
-                    return True, HTCLIENT
-                if hasattr(self, "btn_maximize") and self.btn_maximize.geometry().contains(tb_pos):
-                    # Set visual hover state on custom button AND return HTMAXBUTTON for Win11 Snap Layouts!
-                    self._set_max_btn_hover(True)
-                    return True, HTMAXBUTTON
-                if hasattr(self, "btn_minimize") and self.btn_minimize.geometry().contains(tb_pos):
-                    self._set_max_btn_hover(False)
-                    return True, HTCLIENT
-
-                self._set_max_btn_hover(False)
-                # Returning HTCAPTION enables:
-                # - Native Windows 11 Snap Bar when dragged to the top of screen!
-                # - Aero Snap to screen edges
-                # - Smooth native window dragging and double-click to maximize/restore
-                return True, HTCAPTION
-
-            self._set_max_btn_hover(False)
             return True, HTCLIENT
 
         elif msg.message == WM_NCLBUTTONDOWN:

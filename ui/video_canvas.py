@@ -143,7 +143,7 @@ class VideoCanvas(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
 
         # Outer letterbox background (Deep workspace)
-        painter.fillRect(self.rect(), QColor("#090a0d"))
+        painter.fillRect(self.rect(), QColor("#000000"))
 
         scale, off_x, off_y = self._get_viewport_geometry()
 
@@ -154,10 +154,10 @@ class VideoCanvas(QWidget):
 
         # Differentiated Active Canvas Area (Dark Grey Studio Tone)
         canvas_rect = QRectF(0, 0, self.canvas_w, self.canvas_h)
-        painter.fillRect(canvas_rect, QColor("#1c1d25"))
+        painter.fillRect(canvas_rect, QColor("#121212"))
 
         # Subtle studio grid/center guides on canvas so empty areas are crystal clear
-        grid_pen = QPen(QColor("#242633"), 1, Qt.DashLine)
+        grid_pen = QPen(QColor("#1c1c1c"), 1, Qt.DashLine)
         grid_pen.setCosmetic(True)
         painter.setPen(grid_pen)
         painter.drawLine(QPointF(self.canvas_w / 2.0, 0), QPointF(self.canvas_w / 2.0, self.canvas_h))
@@ -181,8 +181,8 @@ class VideoCanvas(QWidget):
                 painter.drawImage(QRectF(0, 0, item.width, item.height), item.current_qimage)
                 painter.restore()
 
-        # Crisp High-Contrast Canvas Boundary Outline
-        border_pen = QPen(QColor("#52576c"), 1.5)
+        # Crisp Canvas Boundary Outline
+        border_pen = QPen(QColor("#2e2e2e"), 1)
         border_pen.setCosmetic(True)
         painter.setPen(border_pen)
         painter.setBrush(Qt.NoBrush)
