@@ -10,12 +10,13 @@ import ctypes
 # Ensure current directory is on PYTHONPATH
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Prevent Chromium from throttling offscreen or background WebEngine views
+# Prevent Chromium from throttling offscreen or background WebEngine views, and allow media autoplay
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
     "--disable-backgrounding-occluded-windows "
     "--disable-renderer-backgrounding "
     "--disable-background-timer-throttling "
-    "--disable-features=CalculateNativeWinOcclusion"
+    "--disable-features=CalculateNativeWinOcclusion "
+    "--autoplay-policy=no-user-gesture-required"
 )
 
 from PySide6.QtWidgets import QApplication

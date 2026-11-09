@@ -9,13 +9,14 @@ Mirrors OBS Studio's browser source architecture:
 """
 
 import os
-# Ensure background and offscreen WebEngine views are never throttled by Chromium
+# Ensure background and offscreen WebEngine views are never throttled by Chromium, and media autoplay works
 if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
         "--disable-backgrounding-occluded-windows "
         "--disable-renderer-backgrounding "
         "--disable-background-timer-throttling "
-        "--disable-features=CalculateNativeWinOcclusion"
+        "--disable-features=CalculateNativeWinOcclusion "
+        "--autoplay-policy=no-user-gesture-required"
     )
 
 from typing import Optional
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWebEngineCore import QWebEngineSettings
 
 from ui.icon_provider import get_icon
 
@@ -391,6 +393,26 @@ class BrowserInteractDialog(QDialog):
         self.web_view = QWebEngineView(self.container)
         self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
         self.web_view.page().setBackgroundColor(Qt.transparent)
+
+        # Configure media and web capability settings
+        settings = self.web_view.settings()
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PlaybackRequiresUserGesture, False)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.AllowRunningInsecureContent, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+        settings.setAttribute(QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled, True)
+
+        # Set modern desktop Chrome user agent so streaming CDNs don't block embedded Qt webview
+        profile = self.web_view.page().profile()
+        profile.setHttpUserAgent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        )
+
         self.web_view.resize(width, height)
         self.web_view.setUrl(QUrl.fromUserInput(url) if url else QUrl("about:blank"))
         self.web_view.urlChanged.connect(self._on_url_changed)
