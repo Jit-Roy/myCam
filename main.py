@@ -10,6 +10,14 @@ import ctypes
 # Ensure current directory is on PYTHONPATH
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Prevent Chromium from throttling offscreen or background WebEngine views
+os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+    "--disable-backgrounding-occluded-windows "
+    "--disable-renderer-backgrounding "
+    "--disable-background-timer-throttling "
+    "--disable-features=CalculateNativeWinOcclusion"
+)
+
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtCore import Qt

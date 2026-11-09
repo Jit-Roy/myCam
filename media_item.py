@@ -192,6 +192,8 @@ class MediaItem(QObject):
             self.web_view = self.interact_dialog.web_view
             self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
             self.web_view.page().setBackgroundColor(Qt.transparent)
+            self._is_browser_loading = False
+            self.web_view.loadStarted.connect(self._on_browser_load_started)
             self.web_view.loadFinished.connect(self._on_browser_load_finished)
             self.interact_dialog.url_navigated.connect(self._on_browser_url_navigated)
 
@@ -355,7 +357,11 @@ class MediaItem(QObject):
         """
         self.web_view.page().runJavaScript(js)
 
+    def _on_browser_load_started(self):
+        self._is_browser_loading = True
+
     def _on_browser_load_finished(self, ok: bool):
+        self._is_browser_loading = False
         if self.custom_css:
             self._inject_custom_css()
         self._last_browser_grab = 0.0
@@ -378,9 +384,19 @@ class MediaItem(QObject):
 
         import time
         now = time.time()
-        # Cap browser frame grabs to ~25 fps (40 ms) to preserve studio performance
-        if now - self._last_browser_grab < 0.04:
-            return
+        # If webpage is currently loading, throttle frame grabs to avoid starving Chromium CPU/network
+        if getattr(self, "_is_browser_loading", False):
+            if now - self._last_browser_grab < 0.5:
+                return
+        elif self.interact_dialog and getattr(self.interact_dialog, "is_open", False):
+            # When user is actively interacting with the window, grab at ~12 FPS (80ms)
+            # to give Chromium maximum event loop headroom for butter-smooth scrolling and typing
+            if now - self._last_browser_grab < 0.08:
+                return
+        else:
+            # Standard canvas streaming at ~25 FPS
+            if now - self._last_browser_grab < 0.04:
+                return
         self._last_browser_grab = now
 
         try:

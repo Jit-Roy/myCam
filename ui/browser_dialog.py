@@ -8,6 +8,16 @@ Mirrors OBS Studio's browser source architecture:
 - Pure black monochrome aesthetic (#000000)
 """
 
+import os
+# Ensure background and offscreen WebEngine views are never throttled by Chromium
+if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        "--disable-backgrounding-occluded-windows "
+        "--disable-renderer-backgrounding "
+        "--disable-background-timer-throttling "
+        "--disable-features=CalculateNativeWinOcclusion"
+    )
+
 from typing import Optional
 from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QFont, QColor
@@ -327,19 +337,15 @@ class BrowserInteractDialog(QDialog):
             """
         )
 
+        self.is_open = False
+
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(12, 12, 12, 12)
+        root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # Container Frame with drop shadow
+        # Container Frame
         self.container = QFrame(self)
         self.container.setObjectName("dialogContainer")
-
-        shadow = QGraphicsDropShadowEffect(self.container)
-        shadow.setBlurRadius(28)
-        shadow.setColor(QColor(0, 0, 0, 230))
-        shadow.setOffset(0, 4)
-        self.container.setGraphicsEffect(shadow)
 
         c_layout = QVBoxLayout(self.container)
         c_layout.setContentsMargins(0, 0, 0, 0)
@@ -398,6 +404,7 @@ class BrowserInteractDialog(QDialog):
 
     def show_interact(self):
         """Brings the live interaction window onto the screen in front of the user."""
+        self.is_open = True
         parent = self.parent()
         if parent:
             p_geom = parent.geometry()
@@ -408,9 +415,11 @@ class BrowserInteractDialog(QDialog):
             self.move(100, 100)
         self.raise_()
         self.activateWindow()
+        self.web_view.setFocus()
 
     def hide_interact(self):
         """Moves window back offscreen so Chromium keeps rendering continuously."""
+        self.is_open = False
         self.move(-20000, -20000)
 
     def _on_url_changed(self, u: QUrl):
