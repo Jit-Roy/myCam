@@ -10,7 +10,7 @@ Mirrors OBS Studio's browser source architecture:
 
 from typing import Optional
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QColor
 from PySide6.QtWidgets import (
     QDialog,
     QWidget,
@@ -22,6 +22,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QMessageBox,
+    QFrame,
+    QGraphicsDropShadowEffect,
 )
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -244,19 +246,26 @@ class BrowserInteractDialog(QDialog):
     def __init__(self, name: str, url: str, width: int, height: int, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Interact - {name}")
-        self.setMinimumSize(max(400, min(1280, width)), max(300, min(800, height)))
-        self.resize(max(400, min(1280, width)), max(300, min(800, height)))
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setWindowFlags(Qt.Tool | Qt.FramelessWindowHint)
+
+        dlg_w = max(500, min(1280, width + 24))
+        dlg_h = max(380, min(800, height + 62))
+        self.setMinimumSize(450, 320)
+        self.resize(dlg_w, dlg_h)
+
         self.setStyleSheet(
             """
-            QDialog {
-                background-color: #000000;
-                border: 1px solid #1c1c1c;
-                color: #ffffff;
+            QFrame#dialogContainer {
+                background-color: #141414;
+                border: 1px solid #3a3a3a;
+                border-radius: 8px;
             }
             QWidget#dialogTitleBar {
-                background-color: #000000;
-                border-bottom: 1px solid #181818;
+                background-color: #1c1c1c;
+                border-bottom: 1px solid #2a2a2a;
+                border-top-left-radius: 7px;
+                border-top-right-radius: 7px;
             }
             QLabel#dialogTitle {
                 font-family: "Times New Roman";
@@ -264,53 +273,78 @@ class BrowserInteractDialog(QDialog):
                 font-weight: bold;
                 color: #ffffff;
             }
+            QLineEdit#addressBar {
+                background-color: #0c0c0c;
+                border: 1px solid #2e2e2e;
+                border-radius: 4px;
+                color: #e0e0e0;
+                padding: 4px 10px;
+                font-family: "Times New Roman";
+                font-size: 11px;
+            }
+            QLineEdit#addressBar:focus {
+                border: 1px solid #555555;
+            }
+            QPushButton#toolBtn {
+                background-color: #242424;
+                border: 1px solid #363636;
+                border-radius: 4px;
+                color: #ffffff;
+                padding: 4px 12px;
+                font-family: "Times New Roman";
+                font-size: 11px;
+                font-weight: bold;
+            }
+            QPushButton#toolBtn:hover {
+                background-color: #303030;
+                border-color: #4a4a4a;
+            }
             QPushButton#dialogCloseBtn {
                 background-color: transparent;
                 border: none;
+                border-top-right-radius: 7px;
                 color: #cccccc;
                 font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
                 font-size: 10px;
-                width: 32px;
-                height: 30px;
+                min-width: 38px;
+                max-width: 38px;
+                min-height: 38px;
+                max-height: 38px;
+                padding: 0;
+                margin: 0;
             }
             QPushButton#dialogCloseBtn:hover {
                 background-color: #e81123;
                 color: #ffffff;
             }
-            QPushButton#toolBtn {
-                background-color: #111111;
-                border: 1px solid #222222;
-                border-radius: 3px;
-                color: #ffffff;
-                padding: 3px 8px;
-                font-family: "Times New Roman";
-                font-size: 11px;
-            }
-            QPushButton#toolBtn:hover {
-                background-color: #1e1e1e;
-            }
-            QLineEdit#addressBar {
-                background-color: #0c0c0c;
-                border: 1px solid #1f1f1f;
-                border-radius: 3px;
-                color: #aaaaaa;
-                padding: 3px 8px;
-                font-size: 11px;
-            }
             """
         )
 
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setContentsMargins(12, 12, 12, 12)
         root_layout.setSpacing(0)
+
+        # Container Frame with drop shadow
+        self.container = QFrame(self)
+        self.container.setObjectName("dialogContainer")
+
+        shadow = QGraphicsDropShadowEffect(self.container)
+        shadow.setBlurRadius(28)
+        shadow.setColor(QColor(0, 0, 0, 230))
+        shadow.setOffset(0, 4)
+        self.container.setGraphicsEffect(shadow)
+
+        c_layout = QVBoxLayout(self.container)
+        c_layout.setContentsMargins(0, 0, 0, 0)
+        c_layout.setSpacing(0)
 
         # Title bar
         title_bar = QWidget()
         title_bar.setObjectName("dialogTitleBar")
-        title_bar.setFixedHeight(34)
+        title_bar.setFixedHeight(38)
         tb_layout = QHBoxLayout(title_bar)
-        tb_layout.setContentsMargins(12, 0, 4, 0)
-        tb_layout.setSpacing(8)
+        tb_layout.setContentsMargins(14, 0, 0, 0)
+        tb_layout.setSpacing(10)
 
         title_lbl = QLabel(f"Interact: {name}")
         title_lbl.setObjectName("dialogTitle")
@@ -319,6 +353,7 @@ class BrowserInteractDialog(QDialog):
         # Address bar
         self.addr_bar = QLineEdit(url)
         self.addr_bar.setObjectName("addressBar")
+        self.addr_bar.setPlaceholderText("Enter URL and press Enter...")
         self.addr_bar.returnPressed.connect(self._navigate)
         tb_layout.addWidget(self.addr_bar, stretch=1)
 
@@ -333,20 +368,21 @@ class BrowserInteractDialog(QDialog):
         close_btn.clicked.connect(self.hide_interact)
         tb_layout.addWidget(close_btn)
 
-        root_layout.addWidget(title_bar)
+        c_layout.addWidget(title_bar)
 
         # Embedded Chromium WebEngine View
-        self.web_view = QWebEngineView(self)
+        self.web_view = QWebEngineView(self.container)
         self.web_view.setAttribute(Qt.WA_TranslucentBackground, True)
         self.web_view.page().setBackgroundColor(Qt.transparent)
         self.web_view.resize(width, height)
         self.web_view.setUrl(QUrl(url))
         self.web_view.urlChanged.connect(lambda u: self.addr_bar.setText(u.toString()))
 
-        root_layout.addWidget(self.web_view, stretch=1)
+        c_layout.addWidget(self.web_view, stretch=1)
+        root_layout.addWidget(self.container)
 
         # Map offscreen and show so Chromium renders continuously
-        self.setGeometry(-20000, -20000, max(400, min(1280, width)), max(300, min(800, height)))
+        self.setGeometry(-20000, -20000, dlg_w, dlg_h)
         self.show()
 
     def show_interact(self):
@@ -371,7 +407,7 @@ class BrowserInteractDialog(QDialog):
         self.hide_interact()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and event.position().y() <= 34:
+        if event.button() == Qt.LeftButton and event.position().y() <= 50:
             if self.windowHandle():
                 self.windowHandle().startSystemMove()
         super().mousePressEvent(event)
