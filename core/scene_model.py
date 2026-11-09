@@ -124,6 +124,13 @@ class Scene(QObject):
             item.close()
         self.items.clear()
 
+    def to_dict(self) -> dict:
+        """Serializes scene and its layered items in Z-order."""
+        return {
+            "name": self.name,
+            "items": [item.to_dict() for item in self.items],
+        }
+
 
 class SceneManager(QObject):
     """Manages scene collections and active scene switching."""
@@ -177,4 +184,18 @@ class SceneManager(QObject):
         if name in self.scenes and self.active_scene_name != name:
             self.active_scene_name = name
             self.active_scene_changed.emit(name)
+
+    def clear(self):
+        """Close and remove all scenes."""
+        for scene in list(self.scenes.values()):
+            scene.close()
+        self.scenes.clear()
+        self.active_scene_name = None
+
+    def to_dict(self) -> dict:
+        """Serializes scene collection and active scene."""
+        return {
+            "active_scene": self.active_scene_name,
+            "scenes": [scene.to_dict() for scene in self.scenes.values()],
+        }
 

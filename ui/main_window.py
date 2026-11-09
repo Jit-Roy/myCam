@@ -44,6 +44,7 @@ from core.media_item import MediaItem
 from core.scene_model import Scene, SceneManager
 from core.media_source import MediaSource
 from core.camera_cloak import CameraCloak, CameraCloakDialog
+from core.app_cache import AppCacheManager
 from ui.video_canvas import VideoCanvas
 from ui.theme import MONOCHROME_STYLESHEET
 from ui.icon_provider import get_icon
@@ -220,6 +221,13 @@ class MainWindow(QMainWindow):
         # Scene Manager
         self.scene_manager = SceneManager(self)
 
+        # App Cache & State Persistence Manager (OBS Studio architecture)
+        self.cache_manager = AppCacheManager()
+        self._cache_save_timer = QTimer(self)
+        self._cache_save_timer.setSingleShot(True)
+        self._cache_save_timer.setInterval(1000)
+        self._cache_save_timer.timeout.connect(self._save_cached_state)
+
         # Master Compositor Timer (~30 FPS)
         self.master_timer = QTimer(self)
         self.master_timer.setInterval(33)
@@ -229,12 +237,33 @@ class MainWindow(QMainWindow):
         self._init_signals()
         self._populate_audio_devices()
 
-        # Create default Scene 1
-        self.scene_manager.create_scene("Scene 1")
-        self.scene_manager.set_active_scene("Scene 1")
+        # Restore cached session state (window geometry, settings, scenes, transforms)
+        self._load_cached_state()
 
         # Start master ticker
         self.master_timer.start()
+
+    def _load_cached_state(self):
+        """Loads and applies cached session state across all studio dimensions."""
+        state = self.cache_manager.load_state()
+        if state:
+            self.cache_manager.restore_window_geometry(self, state)
+            self.cache_manager.restore_settings(self, state)
+            self.cache_manager.restore_scenes(self, state)
+
+        # If no scenes were restored (first run or clean state), create default Scene 1
+        if not self.scene_manager.scenes:
+            self.scene_manager.create_scene("Scene 1")
+            self.scene_manager.set_active_scene("Scene 1")
+
+    def _save_cached_state(self):
+        """Persists current studio session state to disk."""
+        self.cache_manager.save_state(self)
+
+    def _schedule_cache_save(self):
+        """Debounced state persistence trigger (1-second debounce)."""
+        if hasattr(self, "_cache_save_timer"):
+            self._cache_save_timer.start()
 
     def _create_card_header(self, title: str, icon_name: str) -> QWidget:
         header_widget = QWidget()
@@ -782,11 +811,13 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _on_cloak_name_changed(self, new_name: str):
-        self.cloak_btn.setText(f"Identity: {new_name}")
+        self.cloak_btn.setText(f"  Identity: {new_name}")
         # If virtual camera is currently streaming, re-cycle it so DirectShow filter re-binds cleanly
         if self.is_vcam_running:
             self._stop_vcam()
             self._start_vcam()
+        self._schedule_cache_save()
+        self._schedule_cache_save()
 
     # ---------------- Master Compositor Loop ----------------
 
@@ -930,6 +961,7 @@ class MainWindow(QMainWindow):
             for item in scene.items:
                 if item.item_type == "video":
                     item.set_loop(loop)
+        self._schedule_cache_save()
 
     # ---------------- Scenes Management ----------------
 
@@ -956,6 +988,7 @@ class MainWindow(QMainWindow):
         scene = self.scene_manager.active_scene
         self.canvas_widget.set_scene(scene)
         self._refresh_sources_list()
+        self._schedule_cache_save()
 
     def _add_scene_dialog(self):
         name, ok = QInputDialog.getText(
@@ -967,6 +1000,7 @@ class MainWindow(QMainWindow):
         if ok and name.strip():
             self.scene_manager.create_scene(name.strip())
             self.scene_manager.set_active_scene(name.strip())
+            self._schedule_cache_save()
 
     def _remove_current_scene(self):
         if len(self.scene_manager.scenes) <= 1:
@@ -974,6 +1008,7 @@ class MainWindow(QMainWindow):
         name = self.scene_manager.active_scene_name
         if name:
             self.scene_manager.remove_scene(name)
+            self._schedule_cache_save()
 
     # ---------------- Sources & Z-Index Management ----------------
 
@@ -1038,6 +1073,7 @@ class MainWindow(QMainWindow):
             scene.add_item(new_item)
             self.canvas_widget.select_item(new_item)
             self._refresh_sources_list()
+            self._schedule_cache_save()
 
     def _remove_current_source(self):
         scene = self.scene_manager.active_scene
@@ -1046,6 +1082,7 @@ class MainWindow(QMainWindow):
             scene.remove_item(item)
             self.canvas_widget.select_item(None)
             self._refresh_sources_list()
+            self._schedule_cache_save()
 
     def _move_source_up(self):
         scene = self.scene_manager.active_scene
@@ -1053,6 +1090,7 @@ class MainWindow(QMainWindow):
         if scene and item:
             scene.move_up(item)
             self._refresh_sources_list()
+            self._schedule_cache_save()
 
     def _move_source_down(self):
         scene = self.scene_manager.active_scene
@@ -1060,6 +1098,7 @@ class MainWindow(QMainWindow):
         if scene and item:
             scene.move_down(item)
             self._refresh_sources_list()
+            self._schedule_cache_save()
 
     def _toggle_source_visibility(self):
         item = self.canvas_widget.selected_item
@@ -1067,6 +1106,7 @@ class MainWindow(QMainWindow):
             item.visible = not item.visible
             self._refresh_sources_list()
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     # ---------------- Transform Properties Sync ----------------
 
@@ -1076,6 +1116,7 @@ class MainWindow(QMainWindow):
 
     def _on_canvas_transform_changed(self, item: MediaItem):
         self._update_transform_controls(item)
+        self._schedule_cache_save()
 
     def _get_target_transform_item(self) -> Optional[MediaItem]:
         if self.canvas_widget.selected_item:
@@ -1134,6 +1175,7 @@ class MainWindow(QMainWindow):
             item.height = self.height_spin.value()
             item.rotation = self.rot_spin.value()
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _fit_selected_to_screen(self):
         item = self._get_target_transform_item()
@@ -1149,6 +1191,7 @@ class MainWindow(QMainWindow):
             item.rotation = 0.0
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _stretch_selected_to_screen(self):
         item = self._get_target_transform_item()
@@ -1161,6 +1204,7 @@ class MainWindow(QMainWindow):
             item.rotation = 0.0
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _center_selected_on_screen(self):
         item = self._get_target_transform_item()
@@ -1170,6 +1214,7 @@ class MainWindow(QMainWindow):
             item.pos_y = (ch - item.height) / 2.0
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _center_selected_horizontally(self):
         item = self._get_target_transform_item()
@@ -1178,6 +1223,7 @@ class MainWindow(QMainWindow):
             item.pos_x = (cw - item.width) / 2.0
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _center_selected_vertically(self):
         item = self._get_target_transform_item()
@@ -1186,6 +1232,7 @@ class MainWindow(QMainWindow):
             item.pos_y = (ch - item.height) / 2.0
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _flip_selected_horizontal(self):
         item = self._get_target_transform_item()
@@ -1193,6 +1240,7 @@ class MainWindow(QMainWindow):
             item.flip_h = not getattr(item, "flip_h", False)
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _flip_selected_vertical(self):
         item = self._get_target_transform_item()
@@ -1200,6 +1248,7 @@ class MainWindow(QMainWindow):
             item.flip_v = not getattr(item, "flip_v", False)
             self._update_transform_controls(item)
             self.canvas_widget.update()
+            self._schedule_cache_save()
 
     def _show_canvas_context_menu(self, pos: QPoint):
         item = self._get_target_transform_item()
@@ -1245,6 +1294,7 @@ class MainWindow(QMainWindow):
         if self.is_vcam_running:
             self._stop_vcam()
             self._start_vcam()
+        self._schedule_cache_save()
 
     def _toggle_vcam(self):
         if self.is_vcam_running:
@@ -1321,8 +1371,12 @@ class MainWindow(QMainWindow):
             if scene:
                 for item in scene.items:
                     item.set_audio_device(dev)
+        self._schedule_cache_save()
 
     def closeEvent(self, event):
+        if hasattr(self, "_cache_save_timer") and self._cache_save_timer.isActive():
+            self._cache_save_timer.stop()
+        self._save_cached_state()
         self._stop_vcam()
         self.master_timer.stop()
         for scene in self.scene_manager.scenes.values():
@@ -1362,7 +1416,16 @@ class MainWindow(QMainWindow):
                 else:
                     self.btn_maximize.setText("\uE922")
                     self.btn_maximize.setToolTip("Maximize")
+            self._schedule_cache_save()
         super().changeEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._schedule_cache_save()
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._schedule_cache_save()
 
     BORDER_WIDTH = 8
 
@@ -1473,7 +1536,11 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         self._apply_win32_window_styles()
         self._apply_win32_taskbar_icon()
-        if not self._has_initially_centered:
+        if getattr(self, "_start_maximized", False):
+            self.showMaximized()
+            self.btn_maximize.setText("\uE923")
+            self.btn_maximize.setToolTip("Restore")
+        elif not self._has_initially_centered:
             self._has_initially_centered = True
             self._center_on_screen()
 

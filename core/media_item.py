@@ -107,6 +107,20 @@ class MediaItem(QObject):
                     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
                     self.current_qimage = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            else:
+                # Video file could not be opened or is missing - generate placeholder
+                w, h = 640, 360
+                self.native_width = w
+                self.native_height = h
+                self.width = float(w)
+                self.height = float(h)
+                self.pos_x = (canvas_w - self.width) / 2.0
+                self.pos_y = (canvas_h - self.height) / 2.0
+                bgr = np.zeros((h, w, 3), dtype=np.uint8)
+                cv2.putText(bgr, "Video Missing / Offline", (50, 180), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
+                self.current_bgr = bgr
+                rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+                self.current_qimage = QImage(rgb.data, w, h, w * 3, QImage.Format.Format_RGB888).copy()
 
             # Setup audio player for video audio track
             try:
@@ -263,3 +277,21 @@ class MediaItem(QObject):
         t.rotate(self.rotation)
         t.translate(-self.width / 2.0, -self.height / 2.0)
         return t
+
+    def to_dict(self) -> dict:
+        """Serializes media item and all transform properties."""
+        return {
+            "name": self.name,
+            "file_path": self.file_path,
+            "item_type": self.item_type,
+            "pos_x": float(self.pos_x),
+            "pos_y": float(self.pos_y),
+            "width": float(self.width),
+            "height": float(self.height),
+            "rotation": float(getattr(self, "rotation", 0.0)),
+            "flip_h": bool(getattr(self, "flip_h", False)),
+            "flip_v": bool(getattr(self, "flip_v", False)),
+            "visible": bool(getattr(self, "visible", True)),
+            "locked": bool(getattr(self, "locked", False)),
+            "is_looping": bool(getattr(self, "is_looping", True)),
+        }
