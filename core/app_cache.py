@@ -130,7 +130,8 @@ class AppCacheManager:
         # 2. Settings & Hardware Cloaking
         settings_data = {
             "camera_identity": CameraCloak.get_current_name(),
-            "orientation": getattr(window, "canvas_orientation", "landscape"),
+            "aspect_ratio": getattr(window, "current_aspect_ratio", "16:9"),
+            "orientation": getattr(window, "current_aspect_ratio", "16:9"),
             "resolution": window.res_combo.currentText(),
             "fps": window.fps_combo.currentText(),
             "audio_device_desc": window.audio_device_combo.currentText(),
@@ -186,10 +187,17 @@ class AppCacheManager:
                 CameraCloak.set_name(saved_identity)
             window.cloak_btn.setText(f"  Identity: {saved_identity}")
 
-        # 2. Canvas Orientation
-        saved_orient = settings.get("orientation")
-        if saved_orient in ("landscape", "portrait") and hasattr(window, "_set_canvas_orientation"):
-            window._set_canvas_orientation(saved_orient)
+        # 2. Canvas Aspect Ratio & Orientation Preset
+        saved_aspect = settings.get("aspect_ratio") or settings.get("orientation")
+        if saved_aspect:
+            if saved_aspect == "landscape":
+                saved_aspect = "16:9"
+            elif saved_aspect == "portrait":
+                saved_aspect = "9:16"
+            if hasattr(window, "_set_aspect_ratio"):
+                window._set_aspect_ratio(saved_aspect)
+            elif hasattr(window, "_set_canvas_orientation"):
+                window._set_canvas_orientation(saved_aspect)
 
         # 3. Resolution
         saved_res = settings.get("resolution")

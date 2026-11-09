@@ -152,6 +152,50 @@ if sys.platform == "win32":
         ]
 
 
+# Aspect ratio preset matrix (All resolutions strictly even integers for DirectShow NV12)
+ASPECT_RATIO_PRESETS = {
+    "16:9": {
+        "title": "16:9 (Widescreen)",
+        "resolutions": [
+            ("1920 x 1080 (16:9)", (1920, 1080)),
+            ("1280 x 720 (16:9)", (1280, 720)),
+            ("854 x 480 (16:9)", (854, 480)),
+        ],
+    },
+    "9:16": {
+        "title": "9:16 (Vertical)",
+        "resolutions": [
+            ("1080 x 1920 (9:16)", (1080, 1920)),
+            ("720 x 1280 (9:16)", (720, 1280)),
+            ("480 x 854 (9:16)", (480, 854)),
+        ],
+    },
+    "1:1": {
+        "title": "1:1 (Square)",
+        "resolutions": [
+            ("1080 x 1080 (1:1)", (1080, 1080)),
+            ("720 x 720 (1:1)", (720, 720)),
+            ("480 x 480 (1:1)", (480, 480)),
+        ],
+    },
+    "4:3": {
+        "title": "4:3 (Standard)",
+        "resolutions": [
+            ("1440 x 1080 (4:3)", (1440, 1080)),
+            ("1024 x 768 (4:3)", (1024, 768)),
+            ("640 x 480 (4:3)", (640, 480)),
+        ],
+    },
+    "3:4": {
+        "title": "3:4 (Vertical)",
+        "resolutions": [
+            ("1080 x 1440 (3:4)", (1080, 1440)),
+            ("768 x 1024 (3:4)", (768, 1024)),
+            ("480 x 640 (3:4)", (480, 640)),
+        ],
+    },
+}
+
 
 class ClickableSlider(QSlider):
     """
@@ -212,7 +256,8 @@ class MainWindow(QMainWindow):
         self._apply_win32_taskbar_icon()
 
         # Core State
-        self.canvas_orientation = "landscape"  # "landscape" (16:9) or "portrait" (9:16)
+        self.canvas_orientation = "landscape"  # Backwards compatibility ("landscape", "portrait", "square")
+        self.current_aspect_ratio = "16:9"
         self.target_res = (1280, 720)
         self.target_fps = 30
         self.is_vcam_running = False
@@ -425,37 +470,20 @@ class MainWindow(QMainWindow):
         controls_layout.addWidget(self.audio_device_combo)
         controls_layout.addSpacing(4)
 
-        # 5. Canvas Orientation Switcher (16:9 Landscape vs 9:16 Portrait)
-        orientation_label = QLabel("Canvas Orientation:")
-        orientation_label.setObjectName("formSectionLabel")
-        controls_layout.addWidget(orientation_label)
+        # 5. Aspect Ratio Preset Switcher (16:9, 9:16, 1:1 Square, 4:3, 3:4)
+        aspect_label = QLabel("Aspect Ratio:")
+        aspect_label.setObjectName("formSectionLabel")
+        controls_layout.addWidget(aspect_label)
 
-        orient_row = QHBoxLayout()
-        orient_row.setSpacing(6)
-        orient_row.setContentsMargins(0, 0, 0, 0)
-
-        self.btn_orient_landscape = QPushButton(" Landscape (16:9)")
-        self.btn_orient_landscape.setIcon(get_icon("landscape", 13))
-        self.btn_orient_landscape.setFixedHeight(28)
-        self.btn_orient_landscape.setCursor(Qt.PointingHandCursor)
-        self.btn_orient_landscape.setObjectName("orientToggleBtn")
-        self.btn_orient_landscape.setProperty("active", True)
-        self.btn_orient_landscape.setToolTip("Switch canvas to 16:9 Landscape (YouTube, Twitch, Zoom, Teams)")
-        self.btn_orient_landscape.clicked.connect(lambda: self._set_canvas_orientation("landscape"))
-
-        self.btn_orient_portrait = QPushButton(" Portrait (9:16)")
-        self.btn_orient_portrait.setIcon(get_icon("portrait", 13))
-        self.btn_orient_portrait.setFixedHeight(28)
-        self.btn_orient_portrait.setCursor(Qt.PointingHandCursor)
-        self.btn_orient_portrait.setObjectName("orientToggleBtn")
-        self.btn_orient_portrait.setProperty("active", False)
-        self.btn_orient_portrait.setToolTip("Switch canvas to 9:16 Portrait (TikTok Live, Instagram Live, Shorts)")
-        self.btn_orient_portrait.clicked.connect(lambda: self._set_canvas_orientation("portrait"))
-
-        orient_row.addWidget(self.btn_orient_landscape)
-        orient_row.addWidget(self.btn_orient_portrait)
-        controls_layout.addLayout(orient_row)
-        controls_layout.addSpacing(2)
+        self.aspect_combo = QComboBox()
+        self.aspect_combo.setFixedHeight(30)
+        for key, info in ASPECT_RATIO_PRESETS.items():
+            self.aspect_combo.addItem(info["title"], userData=key)
+        self.aspect_combo.setCurrentIndex(0)
+        self.aspect_combo.setToolTip("Select streaming and canvas aspect ratio preset")
+        self.aspect_combo.currentIndexChanged.connect(self._on_aspect_combo_changed)
+        controls_layout.addWidget(self.aspect_combo)
+        controls_layout.addSpacing(4)
 
         # 6. Format & Framerate Section
         cfg_row = QHBoxLayout()
@@ -464,7 +492,8 @@ class MainWindow(QMainWindow):
 
         self.res_combo = QComboBox()
         self.res_combo.setFixedHeight(30)
-        self.res_combo.addItems(["1920 x 1080 (16:9)", "1280 x 720 (16:9)", "854 x 480 (16:9)"])
+        for label, _ in ASPECT_RATIO_PRESETS["16:9"]["resolutions"]:
+            self.res_combo.addItem(label)
         self.res_combo.setCurrentIndex(1)
 
         self.fps_combo = QComboBox()
@@ -1459,29 +1488,35 @@ class MainWindow(QMainWindow):
 
         menu.exec(self.canvas_widget.mapToGlobal(pos))
 
-    # ---------------- Canvas Orientation & Virtual Camera Output ----------------
+    # ---------------- Canvas Aspect Ratio & Virtual Camera Output ----------------
 
-    def _set_canvas_orientation(self, orientation: str):
-        """Swaps canvas between Landscape (16:9) and Portrait (9:16) aspect ratios."""
-        if orientation not in ("landscape", "portrait"):
+    def _on_aspect_combo_changed(self, index: int):
+        if index < 0:
             return
-        if getattr(self, "canvas_orientation", "") == orientation:
+        key = self.aspect_combo.itemData(index)
+        if not key or key not in ASPECT_RATIO_PRESETS:
             return
-        self.canvas_orientation = orientation
-        self._update_orientation_ui()
+        self._set_aspect_ratio(key)
 
-    def _update_orientation_ui(self):
-        """Updates orientation button styling, resolution presets, and syncs canvas."""
-        is_land = (self.canvas_orientation == "landscape")
-        if hasattr(self, "btn_orient_landscape") and hasattr(self, "btn_orient_portrait"):
-            self.btn_orient_landscape.setProperty("active", is_land)
-            self.btn_orient_portrait.setProperty("active", not is_land)
-            self.btn_orient_landscape.style().unpolish(self.btn_orient_landscape)
-            self.btn_orient_landscape.style().polish(self.btn_orient_landscape)
-            self.btn_orient_landscape.update()
-            self.btn_orient_portrait.style().unpolish(self.btn_orient_portrait)
-            self.btn_orient_portrait.style().polish(self.btn_orient_portrait)
-            self.btn_orient_portrait.update()
+    def _set_aspect_ratio(self, key: str):
+        """Applies the selected aspect ratio preset (16:9, 9:16, 1:1, 4:3, 3:4)."""
+        if key not in ASPECT_RATIO_PRESETS:
+            return
+        self.current_aspect_ratio = key
+        if key in ("9:16", "3:4"):
+            self.canvas_orientation = "portrait"
+        elif key == "1:1":
+            self.canvas_orientation = "square"
+        else:
+            self.canvas_orientation = "landscape"
+
+        if hasattr(self, "aspect_combo"):
+            self.aspect_combo.blockSignals(True)
+            for i in range(self.aspect_combo.count()):
+                if self.aspect_combo.itemData(i) == key:
+                    self.aspect_combo.setCurrentIndex(i)
+                    break
+            self.aspect_combo.blockSignals(False)
 
         cur_idx = self.res_combo.currentIndex() if hasattr(self, "res_combo") else 1
         if cur_idx < 0:
@@ -1490,39 +1525,34 @@ class MainWindow(QMainWindow):
         if hasattr(self, "res_combo"):
             self.res_combo.blockSignals(True)
             self.res_combo.clear()
-            if is_land:
-                self.res_combo.addItems([
-                    "1920 x 1080 (16:9)",
-                    "1280 x 720 (16:9)",
-                    "854 x 480 (16:9)"
-                ])
-            else:
-                self.res_combo.addItems([
-                    "1080 x 1920 (9:16)",
-                    "720 x 1280 (9:16)",
-                    "480 x 854 (9:16)"
-                ])
+            for label, _ in ASPECT_RATIO_PRESETS[key]["resolutions"]:
+                self.res_combo.addItem(label)
             self.res_combo.setCurrentIndex(min(cur_idx, self.res_combo.count() - 1))
             self.res_combo.blockSignals(False)
 
         self._on_res_fps_changed()
 
+    def _set_canvas_orientation(self, orientation: str):
+        """Backwards compatibility helper."""
+        if orientation == "portrait":
+            self._set_aspect_ratio("9:16")
+        elif orientation == "square":
+            self._set_aspect_ratio("1:1")
+        else:
+            self._set_aspect_ratio("16:9")
+
     def _on_res_fps_changed(self):
         res_idx = self.res_combo.currentIndex()
-        if getattr(self, "canvas_orientation", "landscape") == "portrait":
-            if res_idx == 0:
-                self.target_res = (1080, 1920)
-            elif res_idx == 1:
-                self.target_res = (720, 1280)
-            else:
-                self.target_res = (480, 854)
-        else:
-            if res_idx == 0:
-                self.target_res = (1920, 1080)
-            elif res_idx == 1:
-                self.target_res = (1280, 720)
-            else:
-                self.target_res = (854, 480)
+        if res_idx < 0:
+            res_idx = 0
+
+        aspect_key = getattr(self, "current_aspect_ratio", "16:9")
+        preset = ASPECT_RATIO_PRESETS.get(aspect_key, ASPECT_RATIO_PRESETS["16:9"])
+        resolutions = preset["resolutions"]
+        if res_idx >= len(resolutions):
+            res_idx = min(res_idx, len(resolutions) - 1)
+
+        self.target_res = resolutions[res_idx][1]
 
         fps_idx = self.fps_combo.currentIndex()
         self.target_fps = 30 if fps_idx == 0 else 60
@@ -1564,8 +1594,8 @@ class MainWindow(QMainWindow):
             self.canvas_widget.set_live_status(True, f"{w}x{h} @ {fps}fps")
             self.res_combo.setEnabled(False)
             self.fps_combo.setEnabled(False)
-            self.btn_orient_landscape.setEnabled(False)
-            self.btn_orient_portrait.setEnabled(False)
+            if hasattr(self, "aspect_combo"):
+                self.aspect_combo.setEnabled(False)
 
     def _stop_vcam(self):
         if self.vcam_writer:
@@ -1587,8 +1617,8 @@ class MainWindow(QMainWindow):
         self.canvas_widget.set_live_status(False, "OFFLINE")
         self.res_combo.setEnabled(True)
         self.fps_combo.setEnabled(True)
-        self.btn_orient_landscape.setEnabled(True)
-        self.btn_orient_portrait.setEnabled(True)
+        if hasattr(self, "aspect_combo"):
+            self.aspect_combo.setEnabled(True)
 
     # ---------------- Audio Setup ----------------
 

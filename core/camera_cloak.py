@@ -92,7 +92,8 @@ class CameraCloak:
     def set_name(name: str) -> bool:
         r"""
         Sets a custom FriendlyName in HKCU\Software\Classes (both 64-bit and 32-bit Wow6432Node).
-        This overrides the HKLM registration without needing administrator privileges.
+        Registers standalone DirectShow InprocServer32 pointing directly to our local bundled driver
+        and placeholder.png so no external OBS installation is required and the placeholder is always Decoy's.
         Broadcasts WM_DEVICECHANGE so browsers (Chrome, Edge) and meeting apps update live.
         """
         if not name or not name.strip():
@@ -100,24 +101,42 @@ class CameraCloak:
 
         clean_name = name.strip()
 
-        # Check if already registered with this exact name to avoid redundant registry I/O & OS broadcast
-        if clean_name == CameraCloak.get_current_name():
+        # Check if already registered with this exact name and driver path to avoid redundant registry I/O & OS broadcast
+        is_already_registered = False
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
+            ) as k_driver:
+                val, _ = winreg.QueryValueEx(k_driver, None)
+                if val and os.path.normpath(val) == os.path.normpath(_LOCAL_DRIVER_64):
+                    if clean_name == CameraCloak.get_current_name():
+                        is_already_registered = True
+        except Exception:
+            pass
+
+        if is_already_registered:
             return True
 
         try:
-            # 1. Clean up any rogue shadow CLSID root keys in HKCU that break COM loading
-            for p in [
-                rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32",
-                rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}",
-                rf"Software\Classes\Wow6432Node\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32",
-                rf"Software\Classes\Wow6432Node\CLSID\{CLSID_OBS_VIRTUAL_CAM}",
-            ]:
-                try:
-                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, p)
-                except Exception:
-                    pass
+            # DirectShow filter registration data (NV12 input/output pin descriptor)
+            filter_data = bytes.fromhex(
+                "02000000000020000100000000000000307069330800000000000000010000000000000000000000"
+                "307479330000000038000000480000007669647300001000800000AA00389B714E56313200001000800000AA00389B71"
+            )
 
-            # 2. Set FriendlyName and CLSID in DirectShow Instance category in HKCU (64-bit and 32-bit)
+            # 1. Register standalone DirectShow COM InprocServer32 in HKCU (64-bit and 32-bit)
+            # pointing directly to our local bundled driver and placeholder.png
+            p64_clsid = rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, p64_clsid) as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_64)
+                winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
+
+            p32_clsid = rf"Software\Classes\Wow6432Node\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, p32_clsid) as k:
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_32)
+                winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
+
+            # 2. Set FriendlyName, CLSID, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
             prefixes = [
                 r"Software\Classes\CLSID",
                 r"Software\Classes\Wow6432Node\CLSID",
@@ -125,26 +144,32 @@ class CameraCloak:
 
             for prefix in prefixes:
                 p_inst = rf"{prefix}\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
-                k1 = winreg.CreateKey(winreg.HKEY_CURRENT_USER, p_inst)
-                winreg.SetValueEx(k1, "FriendlyName", 0, winreg.REG_SZ, clean_name)
-                winreg.SetValueEx(k1, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
-                winreg.CloseKey(k1)
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, p_inst) as k1:
+                    winreg.SetValueEx(k1, "FriendlyName", 0, winreg.REG_SZ, clean_name)
+                    winreg.SetValueEx(k1, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
+                    winreg.SetValueEx(k1, "FilterData", 0, winreg.REG_BINARY, filter_data)
 
             # 3. Attempt to update HKLM (64-bit and 32-bit) if running with admin rights
             for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
                 try:
+                    driver_path = _LOCAL_DRIVER_64 if view == winreg.KEY_WOW64_64KEY else _LOCAL_DRIVER_32
+                    p_hklm_clsid = rf"SOFTWARE\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
+                    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, p_hklm_clsid, 0, winreg.KEY_SET_VALUE | view) as k_hklm:
+                        winreg.SetValueEx(k_hklm, None, 0, winreg.REG_SZ, driver_path)
+                        winreg.SetValueEx(k_hklm, "ThreadingModel", 0, winreg.REG_SZ, "Both")
+
                     path_inst = rf"SOFTWARE\Classes\CLSID\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
-                    with winreg.OpenKey(
-                        winreg.HKEY_LOCAL_MACHINE, path_inst, 0, winreg.KEY_SET_VALUE | view
-                    ) as k_hklm:
-                        winreg.SetValueEx(k_hklm, "FriendlyName", 0, winreg.REG_SZ, clean_name)
+                    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, path_inst, 0, winreg.KEY_SET_VALUE | view) as k_hklm_inst:
+                        winreg.SetValueEx(k_hklm_inst, "FriendlyName", 0, winreg.REG_SZ, clean_name)
+                        winreg.SetValueEx(k_hklm_inst, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
+                        winreg.SetValueEx(k_hklm_inst, "FilterData", 0, winreg.REG_BINARY, filter_data)
                 except Exception:
                     pass
 
             # 4. Broadcast Windows device change event
             CameraCloak.notify_system_device_change()
 
-            print(f"[CameraCloak] Virtual camera renamed to: '{clean_name}'")
+            print(f"[CameraCloak] Virtual camera registered and cloaked as: '{clean_name}'")
             return True
         except Exception as e:
             print(f"[CameraCloak] Error setting camera name: {e}")
@@ -220,15 +245,14 @@ class CameraCloak:
         """
         Automatically executed at startup.
         Ensures the virtual camera is completely cloaked as a genuine hardware camera
-        and points to our local bundled driver without requiring any manual setup.
+        and points to our local bundled driver and placeholder without requiring any manual setup.
         """
         current = CameraCloak.get_current_name()
-        # Only auto-cloak if explicitly uncloaked as OBS Virtual Camera
-        if "obs" in current.lower():
-            # Use a realistic hardware preset distinct from the built-in webcam to avoid device collisions
+        if not current or "obs" in current.lower():
             target_name = "HD Pro Webcam C920"
-            CameraCloak.set_name(target_name)
-            print(f"[CameraCloak] Auto-cloaked virtual camera as '{target_name}' on startup.")
+        else:
+            target_name = current
+        CameraCloak.set_name(target_name)
 
 
 class CameraCloakDialog(QDialog):
