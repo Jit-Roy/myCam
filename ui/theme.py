@@ -347,6 +347,28 @@ QPushButton#primaryActionBtnActive:hover {
     border-color: #e4e4e7;
 }
 
+/* Identity Action Button (Controls & Output) */
+QPushButton#identityBtn {
+    background-color: #141414;
+    color: #ffffff;
+    border: 1px solid #242424;
+    border-radius: 5px;
+    padding: 6px 14px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+QPushButton#identityBtn:hover {
+    background-color: #222222;
+    border-color: #383838;
+    color: #ffffff;
+}
+
+QPushButton#identityBtn:pressed {
+    background-color: #101010;
+    border-color: #1a1a1a;
+}
+
 QLabel#formSectionLabel {
     color: #888888;
     font-size: 11px;

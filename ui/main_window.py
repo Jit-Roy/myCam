@@ -191,7 +191,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Decoy - Virtual Camera Studio")
-        self.setMinimumSize(960, 600)
+        self.setMinimumSize(960, 620)
         self.resize(self.minimumWidth(), self.minimumHeight())
         self._has_initially_centered = False
         self._center_on_screen()
@@ -334,14 +334,6 @@ class MainWindow(QMainWindow):
 
         header_layout.addStretch()
 
-        # Stealth Camera Badge
-        current_cam = CameraCloak.get_current_name()
-        self.cloak_btn = QPushButton(f"Identity: {current_cam}")
-        self.cloak_btn.setIcon(get_icon("shield", 14))
-        self.cloak_btn.setObjectName("miniBtn")
-        self.cloak_btn.setToolTip("Change virtual camera name and hardware profile to prevent detection")
-        header_layout.addWidget(self.cloak_btn)
-
         main_layout.addLayout(header_layout)
 
         # ================= Upper Area (Canvas + Controls Side-by-Side) =================
@@ -357,36 +349,45 @@ class MainWindow(QMainWindow):
         controls_frame = QFrame()
         controls_frame.setObjectName("panelCard")
         controls_frame.setFixedWidth(340)
-        controls_frame.setMinimumHeight(240)
+        controls_frame.setMinimumHeight(280)
         controls_layout = QVBoxLayout(controls_frame)
         controls_layout.setContentsMargins(16, 14, 16, 14)
-        controls_layout.setSpacing(6)
+        controls_layout.setSpacing(8)
 
         # 1. Header with generous separation
         controls_layout.addWidget(self._create_card_header("CONTROLS & OUTPUT", "sliders"))
-        controls_layout.addSpacing(6)
+        controls_layout.addSpacing(4)
 
-        # 2. Virtual Camera Toggle (Well-Padded & Spaced)
+        # 2. Virtual Camera Toggle
         self.vcam_toggle_btn = QPushButton("  Start Virtual Camera")
         self.vcam_toggle_btn.setIcon(get_icon("camera", 16))
         self.vcam_toggle_btn.setObjectName("primaryActionBtn")
         self.vcam_toggle_btn.setCursor(Qt.PointingHandCursor)
         self.vcam_toggle_btn.setFixedHeight(38)
         controls_layout.addWidget(self.vcam_toggle_btn)
-        controls_layout.addSpacing(10)
 
-        # 3. Audio Output Device Section
+        # 3. Stealth Camera Identity Button (Directly included in Controls & Output)
+        current_cam = CameraCloak.get_current_name()
+        self.cloak_btn = QPushButton(f"  Identity: {current_cam}")
+        self.cloak_btn.setIcon(get_icon("shield", 14))
+        self.cloak_btn.setObjectName("identityBtn")
+        self.cloak_btn.setCursor(Qt.PointingHandCursor)
+        self.cloak_btn.setFixedHeight(32)
+        self.cloak_btn.setToolTip("Change virtual camera name and hardware profile to prevent detection")
+        controls_layout.addWidget(self.cloak_btn)
+        controls_layout.addSpacing(4)
+
+        # 4. Audio Output Device Section
         audio_label = QLabel("Audio Output Device:")
         audio_label.setObjectName("formSectionLabel")
         controls_layout.addWidget(audio_label)
-        controls_layout.addSpacing(4)
 
         self.audio_device_combo = QComboBox()
         self.audio_device_combo.setFixedHeight(30)
         controls_layout.addWidget(self.audio_device_combo)
-        controls_layout.addSpacing(10)
+        controls_layout.addSpacing(4)
 
-        # 4. Format & Framerate Section
+        # 5. Format & Framerate Section
         cfg_row = QHBoxLayout()
         cfg_row.setSpacing(10)
         cfg_row.setContentsMargins(0, 0, 0, 0)
@@ -540,29 +541,30 @@ class MainWindow(QMainWindow):
 
         bottom_dock.addWidget(sources_frame, stretch=3)
 
-        # ---------------- Panel 3: Transform & Alignment ----------------
+        # ---------------- Panel 3: Transform (Numerical Controls) ----------------
         transform_frame = QFrame()
         transform_frame.setObjectName("panelCard")
         transform_layout = QVBoxLayout(transform_frame)
         transform_layout.setContentsMargins(10, 8, 10, 8)
         transform_layout.setSpacing(4)
 
-        transform_layout.addWidget(self._create_card_header("TRANSFORM & PLACING", "stretch"))
+        transform_layout.addWidget(self._create_card_header("TRANSFORM", "maximize"))
 
-        # Two vertical stacks side-by-side: Left (numerical inputs) & Right (action buttons)
-        stacks_layout = QHBoxLayout()
-        stacks_layout.setSpacing(10)
-        stacks_layout.setContentsMargins(0, 0, 0, 0)
+        transform_scroll = QScrollArea()
+        transform_scroll.setWidgetResizable(True)
+        transform_scroll.setFrameShape(QFrame.NoFrame)
+        transform_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        transform_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
-        # Left Stack: Numerical inputs in one vertical stack
-        left_container = QWidget()
-        left_layout = QVBoxLayout(left_container)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(0)
+        transform_content = QWidget()
+        transform_content.setObjectName("transformContent")
+        tf_layout = QVBoxLayout(transform_content)
+        tf_layout.setContentsMargins(0, 4, 0, 4)
+        tf_layout.setSpacing(0)
 
         left_grid = QGridLayout()
         left_grid.setHorizontalSpacing(8)
-        left_grid.setVerticalSpacing(3)
+        left_grid.setVerticalSpacing(4)
 
         # Pos X
         left_grid.addWidget(QLabel("Pos X:"), 0, 0)
@@ -600,21 +602,37 @@ class MainWindow(QMainWindow):
         self.rot_spin.setSuffix("°")
         left_grid.addWidget(self.rot_spin, 4, 1)
 
-        left_layout.addLayout(left_grid)
-        left_layout.addStretch()
+        for spin in [self.pos_x_spin, self.pos_y_spin, self.width_spin, self.height_spin, self.rot_spin]:
+            spin.setFixedHeight(26)
 
-        # Subtle Vertical Divider between stacks
-        divider = QFrame()
-        divider.setFrameShape(QFrame.VLine)
-        divider.setStyleSheet("background-color: #181818;")
-        divider.setFixedWidth(1)
+        tf_layout.addLayout(left_grid)
+        tf_layout.addStretch()
 
-        # Right Stack: Action buttons in one vertical stack, aligned with Controls & Output above
-        right_container = QWidget()
-        right_container.setFixedWidth(330)
-        right_layout = QVBoxLayout(right_container)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(3)
+        transform_scroll.setWidget(transform_content)
+        transform_layout.addWidget(transform_scroll, stretch=1)
+
+        bottom_dock.addWidget(transform_frame, stretch=3)
+
+        # ---------------- Panel 4: Placing (Quick Placement & Layout Actions) ----------------
+        placing_frame = QFrame()
+        placing_frame.setObjectName("panelCard")
+        placing_layout = QVBoxLayout(placing_frame)
+        placing_layout.setContentsMargins(10, 8, 10, 8)
+        placing_layout.setSpacing(4)
+
+        placing_layout.addWidget(self._create_card_header("PLACING", "stretch"))
+
+        placing_scroll = QScrollArea()
+        placing_scroll.setWidgetResizable(True)
+        placing_scroll.setFrameShape(QFrame.NoFrame)
+        placing_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        placing_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        placing_content = QWidget()
+        placing_content.setObjectName("placingContent")
+        pl_layout = QVBoxLayout(placing_content)
+        pl_layout.setContentsMargins(0, 4, 0, 4)
+        pl_layout.setSpacing(3)
 
         self.fit_screen_btn = QPushButton("Fit to screen")
         self.fit_screen_btn.setIcon(get_icon("fit", 13))
@@ -658,10 +676,6 @@ class MainWindow(QMainWindow):
         self.flip_v_btn.setCursor(Qt.PointingHandCursor)
         self.flip_v_btn.setToolTip("Flip Vertical: Mirror layer vertically across center")
 
-        # Enforce strict fixed heights on all inputs & buttons so they NEVER shrink when resized
-        for spin in [self.pos_x_spin, self.pos_y_spin, self.width_spin, self.height_spin, self.rot_spin]:
-            spin.setFixedHeight(26)
-
         for btn in [
             self.fit_screen_btn,
             self.stretch_screen_btn,
@@ -673,34 +687,19 @@ class MainWindow(QMainWindow):
         ]:
             btn.setFixedHeight(26)
 
-        right_layout.addWidget(self.fit_screen_btn)
-        right_layout.addWidget(self.stretch_screen_btn)
-        right_layout.addWidget(self.center_btn)
-        right_layout.addWidget(self.center_h_btn)
-        right_layout.addWidget(self.center_v_btn)
-        right_layout.addWidget(self.flip_h_btn)
-        right_layout.addWidget(self.flip_v_btn)
-        right_layout.addStretch()
+        pl_layout.addWidget(self.fit_screen_btn)
+        pl_layout.addWidget(self.stretch_screen_btn)
+        pl_layout.addWidget(self.center_btn)
+        pl_layout.addWidget(self.center_h_btn)
+        pl_layout.addWidget(self.center_v_btn)
+        pl_layout.addWidget(self.flip_h_btn)
+        pl_layout.addWidget(self.flip_v_btn)
+        pl_layout.addStretch()
 
-        stacks_layout.addWidget(left_container, stretch=1)
-        stacks_layout.addWidget(divider)
-        stacks_layout.addWidget(right_container)
+        placing_scroll.setWidget(placing_content)
+        placing_layout.addWidget(placing_scroll, stretch=1)
 
-        # Wrap in QScrollArea so resizing triggers scrolling instead of shrinking button heights
-        transform_scroll = QScrollArea()
-        transform_scroll.setWidgetResizable(True)
-        transform_scroll.setFrameShape(QFrame.NoFrame)
-        transform_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        transform_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-
-        transform_content = QWidget()
-        transform_content.setObjectName("transformContent")
-        transform_content.setLayout(stacks_layout)
-        transform_scroll.setWidget(transform_content)
-
-        transform_layout.addWidget(transform_scroll, stretch=1)
-
-        bottom_dock.addWidget(transform_frame, stretch=5)
+        bottom_dock.addWidget(placing_frame, stretch=3)
 
         main_layout.addLayout(bottom_dock)
         self._update_transform_controls(None)
