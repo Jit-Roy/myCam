@@ -1,0 +1,1595 @@
+"""
+Main Studio Application Window (Monochrome Dark Edition)
+Provides:
+- Multiple Scene management and switching
+- Multiple Media layers per scene (Photos & Videos) with Z-index ordering
+- Real-time layer compositing
+- Interactive preview canvas with white bounding gizmo
+- DirectShow virtual camera output with bundled driver independence
+- Strictly monochrome palette (black, grey, white)
+- Zero emojis - 100% custom SVG vector icons
+"""
+
+import os
+import sys
+from typing import Optional
+
+from PySide6.QtCore import Qt, QTimer, QSize, QEvent, QPoint
+from PySide6.QtGui import QFont, QIcon, QColor, QKeySequence, QShortcut, QPixmap, QCursor
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGridLayout,
+    QLabel,
+    QPushButton,
+    QComboBox,
+    QCheckBox,
+    QFileDialog,
+    QFrame,
+    QListWidget,
+    QListWidgetItem,
+    QDoubleSpinBox,
+    QSpinBox,
+    QInputDialog,
+    QSlider,
+    QMenu,
+)
+
+from core.virtualcam_ipc import DecoyVirtualCamWriter
+from core.media_item import MediaItem
+from core.scene_model import Scene, SceneManager
+from core.media_source import MediaSource
+from core.camera_cloak import CameraCloak, CameraCloakDialog
+from ui.video_canvas import VideoCanvas
+from ui.theme import MONOCHROME_STYLESHEET
+from ui.icon_provider import get_icon
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    dwmapi = ctypes.windll.dwmapi
+
+    WM_GETMINMAXINFO = 0x0024
+    WM_NCCALCSIZE = 0x0083
+    WM_NCHITTEST = 0x0084
+    WM_NCLBUTTONDOWN = 0x00A1
+    WM_NCLBUTTONUP = 0x00A2
+    WM_SETICON = 0x0080
+
+    GWL_STYLE = -16
+    WS_THICKFRAME = 0x00040000
+    WS_CAPTION = 0x00C00000
+    WS_MINIMIZEBOX = 0x00020000
+    WS_MAXIMIZEBOX = 0x00010000
+    WS_SYSMENU = 0x00080000
+
+    HTCLIENT = 1
+    HTCAPTION = 2
+    HTMINBUTTON = 8
+    HTMAXBUTTON = 9
+    HTLEFT = 10
+    HTRIGHT = 11
+    HTTOP = 12
+    HTTOPLEFT = 13
+    HTTOPRIGHT = 14
+    HTBOTTOM = 15
+    HTBOTTOMLEFT = 16
+    HTBOTTOMRIGHT = 17
+    HTCLOSE = 20
+
+    SW_MAXIMIZE = 3
+    MONITOR_DEFAULTTONEAREST = 2
+
+    ICON_SMALL = 0
+    ICON_BIG = 1
+    IMAGE_ICON = 1
+    LR_LOADFROMFILE = 0x00000010
+
+    class MARGINS(ctypes.Structure):
+        _fields_ = [
+            ("cxLeftWidth", ctypes.c_int),
+            ("cxRightWidth", ctypes.c_int),
+            ("cyTopHeight", ctypes.c_int),
+            ("cyBottomHeight", ctypes.c_int),
+        ]
+
+    class MSG(ctypes.Structure):
+        _fields_ = [
+            ('hwnd', wintypes.HWND),
+            ('message', wintypes.UINT),
+            ('wParam', wintypes.WPARAM),
+            ('lParam', wintypes.LPARAM),
+            ('time', wintypes.DWORD),
+            ('pt', wintypes.POINT),
+        ]
+
+    class RECT(ctypes.Structure):
+        _fields_ = [
+            ('left', wintypes.LONG),
+            ('top', wintypes.LONG),
+            ('right', wintypes.LONG),
+            ('bottom', wintypes.LONG),
+        ]
+
+    class NCCALCSIZE_PARAMS(ctypes.Structure):
+        _fields_ = [
+            ('rgrc', RECT * 3),
+            ('lppos', ctypes.c_void_p),
+        ]
+
+    class MONITORINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ('cbSize', wintypes.DWORD),
+            ('rcMonitor', RECT),
+            ('rcWork', RECT),
+            ('dwFlags', wintypes.DWORD),
+            ('szDevice', wintypes.WCHAR * 32),
+        ]
+
+    class WINDOWPLACEMENT(ctypes.Structure):
+        _fields_ = [
+            ('length', wintypes.UINT),
+            ('flags', wintypes.UINT),
+            ('showCmd', wintypes.UINT),
+            ('ptMinPosition', wintypes.POINT),
+            ('ptMaxPosition', wintypes.POINT),
+            ('rcNormalPosition', RECT),
+        ]
+
+    class MINMAXINFO(ctypes.Structure):
+        _fields_ = [
+            ('ptReserved', wintypes.POINT),
+            ('ptMaxSize', wintypes.POINT),
+            ('ptMaxPosition', wintypes.POINT),
+            ('ptMinTrackSize', wintypes.POINT),
+            ('ptMaxTrackSize', wintypes.POINT),
+        ]
+
+
+
+class ClickableSlider(QSlider):
+    """
+    OBS Studio-style absolute seek slider (Reverse-engineered from MediaControls).
+    Clicking anywhere on the track immediately jumps the playhead to that exact position
+    instead of nudging by a page step. Hovering displays a live timestamp tooltip.
+    """
+
+    def __init__(self, orientation=Qt.Horizontal, parent=None):
+        super().__init__(orientation, parent)
+        self.setMouseTracking(True)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            w = max(1, self.width())
+            frac = max(0.0, min(1.0, event.pos().x() / float(w)))
+            val = int(self.minimum() + (self.maximum() - self.minimum()) * frac)
+            self.setValue(val)
+            self.sliderMoved.emit(val)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.maximum() > self.minimum() and self.width() > 0:
+            w = max(1, self.width())
+            frac = max(0.0, min(1.0, event.pos().x() / float(w)))
+            val = int(self.minimum() + (self.maximum() - self.minimum()) * frac)
+            s = val // 1000
+            hrs = s // 3600
+            mins = (s % 3600) // 60
+            secs = s % 60
+            self.setToolTip(f"Seek: {hrs:02d}:{mins:02d}:{secs:02d}")
+        super().mouseMoveEvent(event)
+
+
+class MainWindow(QMainWindow):
+    """Main Studio Window with Decoy dark monochrome architecture."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Decoy - Virtual Camera Studio")
+        self.setMinimumSize(960, 600)
+        self.resize(self.minimumWidth(), self.minimumHeight())
+        self._has_initially_centered = False
+        self._center_on_screen()
+
+        # Window flags with standard styles for native Windows 11 Snap & DWM support
+        if sys.platform == "win32":
+            self.setWindowFlags(Qt.Window | Qt.WindowMinMaxButtonsHint)
+        else:
+            self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        self.setMouseTracking(True)
+
+        # Set Window Icon
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        icon_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+        # Core State
+        self.target_res = (1280, 720)
+        self.target_fps = 30
+        self.is_vcam_running = False
+        self.is_all_playing = True
+        self.is_slider_dragging = False
+        self.vcam_writer: Optional[DecoyVirtualCamWriter] = None
+
+        # Scene Manager
+        self.scene_manager = SceneManager(self)
+
+        # Master Compositor Timer (~30 FPS)
+        self.master_timer = QTimer(self)
+        self.master_timer.setInterval(33)
+        self.master_timer.timeout.connect(self._on_master_tick)
+
+        self._init_ui()
+        self._init_signals()
+        self._populate_audio_devices()
+
+        # Create default Scene 1
+        self.scene_manager.create_scene("Scene 1")
+        self.scene_manager.set_active_scene("Scene 1")
+
+        # Start master ticker
+        self.master_timer.start()
+
+    def _create_card_header(self, title: str, icon_name: str) -> QWidget:
+        header_widget = QWidget()
+        layout = QHBoxLayout(header_widget)
+        layout.setContentsMargins(0, 0, 0, 2)
+        layout.setSpacing(6)
+
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(get_icon(icon_name, 14).pixmap(14, 14))
+        icon_lbl.setFixedSize(14, 14)
+        layout.addWidget(icon_lbl)
+
+        text_lbl = QLabel(title)
+        text_lbl.setObjectName("sectionHeader")
+        layout.addWidget(text_lbl)
+        layout.addStretch()
+        return header_widget
+
+    def _init_ui(self):
+        self.setFont(QFont("Times New Roman", 10))
+        self.setStyleSheet(MONOCHROME_STYLESHEET)
+
+        central_widget = QWidget()
+        central_widget.setObjectName("centralWidget")
+        central_widget.setMouseTracking(True)
+        self.setCentralWidget(central_widget)
+
+        root_layout = QVBoxLayout(central_widget)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # ================= Custom Pure Black Title Bar =================
+        # Pure black (#000000), no icon, no text, only 3 buttons on the right (minimize, maximize, close)
+        self.title_bar = QWidget()
+        self.title_bar.setObjectName("customTitleBar")
+        self.title_bar.setFixedHeight(32)
+        self.title_bar.setMouseTracking(True)
+        title_bar_layout = QHBoxLayout(self.title_bar)
+        title_bar_layout.setContentsMargins(0, 0, 0, 0)
+        title_bar_layout.setSpacing(0)
+
+        # Completely empty pure black draggable area (no logo, no icon, no text)
+        title_bar_layout.addStretch()
+
+        caption_font = QFont("Segoe Fluent Icons", 10)
+        if not caption_font.exactMatch():
+            caption_font = QFont("Segoe MDL2 Assets", 10)
+
+        # Minimize Button (Standard Windows Native Glyph \uE921)
+        self.btn_minimize = QPushButton("\uE921")
+        self.btn_minimize.setFont(caption_font)
+        self.btn_minimize.setObjectName("titleBarBtn")
+        self.btn_minimize.setToolTip("Minimize")
+        self.btn_minimize.clicked.connect(self.showMinimized)
+
+        # Maximize / Restore Button (Standard Windows Native Glyph \uE922 / \uE923)
+        self.btn_maximize = QPushButton("\uE922")
+        self.btn_maximize.setFont(caption_font)
+        self.btn_maximize.setObjectName("titleBarBtn")
+        self.btn_maximize.setToolTip("Maximize")
+        self.btn_maximize.clicked.connect(self._toggle_maximize)
+
+        # Close Button (Standard Windows Native Glyph \uE8BB)
+        self.btn_close = QPushButton("\uE8BB")
+        self.btn_close.setFont(caption_font)
+        self.btn_close.setObjectName("titleBarCloseBtn")
+        self.btn_close.setToolTip("Close")
+        self.btn_close.clicked.connect(self.close)
+
+        title_bar_layout.addWidget(self.btn_minimize)
+        title_bar_layout.addWidget(self.btn_maximize)
+        title_bar_layout.addWidget(self.btn_close)
+
+        root_layout.addWidget(self.title_bar)
+
+        self.title_bar.mousePressEvent = self._title_bar_mouse_press
+        self.title_bar.mouseDoubleClickEvent = self._title_bar_double_click
+
+        # ================= Main Body Container =================
+        body_widget = QWidget()
+        body_widget.setMouseTracking(True)
+        main_layout = QVBoxLayout(body_widget)
+        main_layout.setContentsMargins(14, 10, 14, 12)
+        main_layout.setSpacing(10)
+        root_layout.addWidget(body_widget, stretch=1)
+
+        # ================= Top Header Bar =================
+        header_layout = QHBoxLayout()
+        header_layout.setSpacing(12)
+
+        # Live / Offline Status Badge - Constant fixed dimensions across states
+        self.status_badge = QLabel("OFFLINE")
+        self.status_badge.setObjectName("statusBadgeOffline")
+        self.status_badge.setAlignment(Qt.AlignCenter)
+        self.status_badge.setFixedSize(78, 26)
+        header_layout.addWidget(self.status_badge)
+
+        header_layout.addStretch()
+
+        # Stealth Camera Badge
+        current_cam = CameraCloak.get_current_name()
+        self.cloak_btn = QPushButton(f"Identity: {current_cam}")
+        self.cloak_btn.setIcon(get_icon("shield", 14))
+        self.cloak_btn.setObjectName("miniBtn")
+        self.cloak_btn.setToolTip("Change virtual camera name and hardware profile to prevent detection")
+        header_layout.addWidget(self.cloak_btn)
+
+        main_layout.addLayout(header_layout)
+
+        # ================= Upper Area (Canvas + Controls Side-by-Side) =================
+        upper_layout = QHBoxLayout()
+        upper_layout.setSpacing(10)
+
+        # Preview Canvas (Left)
+        self.canvas_widget = VideoCanvas(self.target_res[0], self.target_res[1])
+        self.canvas_widget.setContextMenuPolicy(Qt.CustomContextMenu)
+        upper_layout.addWidget(self.canvas_widget, stretch=1)
+
+        # Controls & Output (Right)
+        controls_frame = QFrame()
+        controls_frame.setObjectName("panelCard")
+        controls_frame.setFixedWidth(340)
+        controls_frame.setMinimumHeight(240)
+        controls_layout = QVBoxLayout(controls_frame)
+        controls_layout.setContentsMargins(16, 14, 16, 14)
+        controls_layout.setSpacing(6)
+
+        # 1. Header with generous separation
+        controls_layout.addWidget(self._create_card_header("CONTROLS & OUTPUT", "sliders"))
+        controls_layout.addSpacing(6)
+
+        # 2. Virtual Camera Toggle (Well-Padded & Spaced)
+        self.vcam_toggle_btn = QPushButton("  Start Virtual Camera")
+        self.vcam_toggle_btn.setIcon(get_icon("camera", 16))
+        self.vcam_toggle_btn.setObjectName("primaryActionBtn")
+        self.vcam_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.vcam_toggle_btn.setFixedHeight(38)
+        controls_layout.addWidget(self.vcam_toggle_btn)
+        controls_layout.addSpacing(10)
+
+        # 3. Audio Output Device Section
+        audio_label = QLabel("Audio Output Device:")
+        audio_label.setObjectName("formSectionLabel")
+        controls_layout.addWidget(audio_label)
+        controls_layout.addSpacing(4)
+
+        self.audio_device_combo = QComboBox()
+        self.audio_device_combo.setFixedHeight(30)
+        controls_layout.addWidget(self.audio_device_combo)
+        controls_layout.addSpacing(10)
+
+        # 4. Format & Framerate Section
+        cfg_row = QHBoxLayout()
+        cfg_row.setSpacing(10)
+        cfg_row.setContentsMargins(0, 0, 0, 0)
+
+        self.res_combo = QComboBox()
+        self.res_combo.setFixedHeight(30)
+        self.res_combo.addItems(["1920 x 1080", "1280 x 720", "854 x 480"])
+        self.res_combo.setCurrentIndex(1)
+
+        self.fps_combo = QComboBox()
+        self.fps_combo.setFixedHeight(30)
+        self.fps_combo.addItems(["30 FPS", "60 FPS"])
+        self.fps_combo.setCurrentIndex(0)
+
+        cfg_row.addWidget(self.res_combo, stretch=3)
+        cfg_row.addWidget(self.fps_combo, stretch=2)
+        controls_layout.addLayout(cfg_row)
+
+        controls_layout.addStretch()
+
+        upper_layout.addWidget(controls_frame)
+        main_layout.addLayout(upper_layout, stretch=1)
+
+        # ================= Media Playback & Seeking Controls (OBS-Style) =================
+        media_bar = QFrame()
+        media_bar.setObjectName("mediaBar")
+        media_bar_layout = QHBoxLayout(media_bar)
+        media_bar_layout.setContentsMargins(12, 6, 12, 6)
+        media_bar_layout.setSpacing(10)
+
+        self.media_play_btn = QPushButton()
+        self.media_play_btn.setIcon(get_icon("pause", 13))
+        self.media_play_btn.setObjectName("iconBtn")
+        self.media_play_btn.setToolTip("Play / Pause Video (Space)")
+
+        self.media_restart_btn = QPushButton()
+        self.media_restart_btn.setIcon(get_icon("restart", 13))
+        self.media_restart_btn.setObjectName("iconBtn")
+        self.media_restart_btn.setToolTip("Restart Video from Beginning")
+
+        self.media_back10_btn = QPushButton("-10s")
+        self.media_back10_btn.setObjectName("miniBtn")
+        self.media_back10_btn.setToolTip("Step Back 10 Seconds")
+
+        self.seek_slider = ClickableSlider(Qt.Horizontal)
+        self.seek_slider.setRange(0, 1000)
+        self.seek_slider.setValue(0)
+        self.seek_slider.setToolTip("Click or drag to seek to any position")
+
+        self.media_fwd10_btn = QPushButton("+10s")
+        self.media_fwd10_btn.setObjectName("miniBtn")
+        self.media_fwd10_btn.setToolTip("Step Forward 10 Seconds")
+
+        self.time_label = QLabel("00:00:00 / 00:00:00")
+        self.time_label.setObjectName("timeLabel")
+        self.time_label.setEnabled(False)
+
+        self.loop_checkbox = QCheckBox("Repeat / Loop")
+        self.loop_checkbox.setChecked(True)
+        self.loop_checkbox.setEnabled(False)
+        self.loop_checkbox.setToolTip("Loop media playback continuously")
+
+        media_bar_layout.addWidget(self.media_play_btn)
+        media_bar_layout.addWidget(self.media_restart_btn)
+        media_bar_layout.addWidget(self.media_back10_btn)
+        media_bar_layout.addWidget(self.seek_slider, stretch=1)
+        media_bar_layout.addWidget(self.media_fwd10_btn)
+        media_bar_layout.addWidget(self.time_label)
+        media_bar_layout.addWidget(self.loop_checkbox)
+
+        main_layout.addWidget(media_bar)
+
+        # ================= Bottom Studio Dock Panels =================
+        bottom_dock = QHBoxLayout()
+        bottom_dock.setSpacing(8)
+
+        # ---------------- Panel 1: Scenes ----------------
+        scenes_frame = QFrame()
+        scenes_frame.setObjectName("panelCard")
+        scenes_layout = QVBoxLayout(scenes_frame)
+        scenes_layout.setContentsMargins(10, 10, 10, 10)
+        scenes_layout.setSpacing(6)
+
+        scenes_layout.addWidget(self._create_card_header("SCENES", "film"))
+
+        self.scenes_list = QListWidget()
+        scenes_layout.addWidget(self.scenes_list)
+
+        scenes_btn_row = QHBoxLayout()
+        scenes_btn_row.setSpacing(4)
+        self.add_scene_btn = QPushButton("Add")
+        self.add_scene_btn.setIcon(get_icon("plus", 12))
+        self.add_scene_btn.setObjectName("miniBtn")
+
+        self.remove_scene_btn = QPushButton("Remove")
+        self.remove_scene_btn.setIcon(get_icon("trash", 12))
+        self.remove_scene_btn.setObjectName("miniBtn")
+
+        scenes_btn_row.addWidget(self.add_scene_btn)
+        scenes_btn_row.addWidget(self.remove_scene_btn)
+        scenes_layout.addLayout(scenes_btn_row)
+
+        bottom_dock.addWidget(scenes_frame, stretch=2)
+
+        # ---------------- Panel 2: Sources (Layers) ----------------
+        sources_frame = QFrame()
+        sources_frame.setObjectName("panelCard")
+        sources_layout = QVBoxLayout(sources_frame)
+        sources_layout.setContentsMargins(10, 10, 10, 10)
+        sources_layout.setSpacing(6)
+
+        sources_layout.addWidget(self._create_card_header("SOURCES (LAYERS)", "image"))
+
+        self.sources_list = QListWidget()
+        sources_layout.addWidget(self.sources_list)
+
+        # Source Action Toolbar
+        sources_btn_row = QHBoxLayout()
+        sources_btn_row.setSpacing(4)
+
+        self.add_source_btn = QPushButton("Add Media")
+        self.add_source_btn.setIcon(get_icon("plus", 13))
+        self.add_source_btn.setObjectName("miniBtn")
+        sources_btn_row.addWidget(self.add_source_btn, stretch=1)
+
+        self.remove_source_btn = QPushButton()
+        self.remove_source_btn.setIcon(get_icon("trash", 14))
+        self.remove_source_btn.setObjectName("iconBtn")
+        self.remove_source_btn.setToolTip("Remove Selected Layer")
+        sources_btn_row.addWidget(self.remove_source_btn)
+
+        self.move_up_btn = QPushButton()
+        self.move_up_btn.setIcon(get_icon("chevron-up", 14))
+        self.move_up_btn.setObjectName("iconBtn")
+        self.move_up_btn.setToolTip("Move Layer Up (Bring Forward)")
+        sources_btn_row.addWidget(self.move_up_btn)
+
+        self.move_down_btn = QPushButton()
+        self.move_down_btn.setIcon(get_icon("chevron-down", 14))
+        self.move_down_btn.setObjectName("iconBtn")
+        self.move_down_btn.setToolTip("Move Layer Down (Send Backward)")
+        sources_btn_row.addWidget(self.move_down_btn)
+
+        self.vis_toggle_btn = QPushButton()
+        self.vis_toggle_btn.setIcon(get_icon("eye", 14))
+        self.vis_toggle_btn.setObjectName("iconBtn")
+        self.vis_toggle_btn.setToolTip("Toggle Layer Visibility")
+        sources_btn_row.addWidget(self.vis_toggle_btn)
+
+        sources_layout.addLayout(sources_btn_row)
+
+        bottom_dock.addWidget(sources_frame, stretch=3)
+
+        # ---------------- Panel 3: Transform & Alignment ----------------
+        transform_frame = QFrame()
+        transform_frame.setObjectName("panelCard")
+        transform_layout = QVBoxLayout(transform_frame)
+        transform_layout.setContentsMargins(10, 8, 10, 8)
+        transform_layout.setSpacing(4)
+
+        transform_layout.addWidget(self._create_card_header("TRANSFORM & PLACING", "stretch"))
+
+        # Two vertical stacks side-by-side: Left (numerical inputs) & Right (action buttons)
+        stacks_layout = QHBoxLayout()
+        stacks_layout.setSpacing(10)
+        stacks_layout.setContentsMargins(0, 0, 0, 0)
+
+        # Left Stack: Numerical inputs in one vertical stack
+        left_container = QWidget()
+        left_layout = QVBoxLayout(left_container)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(0)
+
+        left_grid = QGridLayout()
+        left_grid.setHorizontalSpacing(8)
+        left_grid.setVerticalSpacing(3)
+
+        # Pos X
+        left_grid.addWidget(QLabel("Pos X:"), 0, 0)
+        self.pos_x_spin = QDoubleSpinBox()
+        self.pos_x_spin.setRange(-4000.0, 4000.0)
+        self.pos_x_spin.setSingleStep(10.0)
+        left_grid.addWidget(self.pos_x_spin, 0, 1)
+
+        # Pos Y
+        left_grid.addWidget(QLabel("Pos Y:"), 1, 0)
+        self.pos_y_spin = QDoubleSpinBox()
+        self.pos_y_spin.setRange(-4000.0, 4000.0)
+        self.pos_y_spin.setSingleStep(10.0)
+        left_grid.addWidget(self.pos_y_spin, 1, 1)
+
+        # Width
+        left_grid.addWidget(QLabel("Width:"), 2, 0)
+        self.width_spin = QDoubleSpinBox()
+        self.width_spin.setRange(10.0, 7680.0)
+        self.width_spin.setSingleStep(20.0)
+        left_grid.addWidget(self.width_spin, 2, 1)
+
+        # Height
+        left_grid.addWidget(QLabel("Height:"), 3, 0)
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(10.0, 4320.0)
+        self.height_spin.setSingleStep(20.0)
+        left_grid.addWidget(self.height_spin, 3, 1)
+
+        # Rotation
+        left_grid.addWidget(QLabel("Rotation:"), 4, 0)
+        self.rot_spin = QDoubleSpinBox()
+        self.rot_spin.setRange(0.0, 360.0)
+        self.rot_spin.setSingleStep(5.0)
+        self.rot_spin.setSuffix("°")
+        left_grid.addWidget(self.rot_spin, 4, 1)
+
+        left_layout.addLayout(left_grid)
+        left_layout.addStretch()
+
+        # Subtle Vertical Divider between stacks
+        divider = QFrame()
+        divider.setFrameShape(QFrame.VLine)
+        divider.setStyleSheet("background-color: #20222a;")
+        divider.setFixedWidth(1)
+
+        # Right Stack: Action buttons in one vertical stack, aligned with Controls & Output above
+        right_container = QWidget()
+        right_container.setFixedWidth(330)
+        right_layout = QVBoxLayout(right_container)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(3)
+
+        self.fit_screen_btn = QPushButton("Fit to screen")
+        self.fit_screen_btn.setIcon(get_icon("fit", 13))
+        self.fit_screen_btn.setObjectName("transformBtn")
+        self.fit_screen_btn.setCursor(Qt.PointingHandCursor)
+        self.fit_screen_btn.setToolTip("Fit to screen (Ctrl+F): Scale proportionally to fit canvas bounds")
+
+        self.stretch_screen_btn = QPushButton("Stretch to screen")
+        self.stretch_screen_btn.setIcon(get_icon("stretch", 13))
+        self.stretch_screen_btn.setObjectName("transformBtn")
+        self.stretch_screen_btn.setCursor(Qt.PointingHandCursor)
+        self.stretch_screen_btn.setToolTip("Stretch to screen (Ctrl+S): Stretch to completely fill canvas")
+
+        self.center_btn = QPushButton("Center to screen")
+        self.center_btn.setIcon(get_icon("center", 13))
+        self.center_btn.setObjectName("transformBtn")
+        self.center_btn.setCursor(Qt.PointingHandCursor)
+        self.center_btn.setToolTip("Center to screen (Ctrl+D): Reposition to center without resizing")
+
+        self.center_h_btn = QPushButton("Center Horizontally")
+        self.center_h_btn.setIcon(get_icon("center-h", 13))
+        self.center_h_btn.setObjectName("transformBtn")
+        self.center_h_btn.setCursor(Qt.PointingHandCursor)
+        self.center_h_btn.setToolTip("Center Horizontally: Center layer horizontally on canvas")
+
+        self.center_v_btn = QPushButton("Center Vertically")
+        self.center_v_btn.setIcon(get_icon("center-v", 13))
+        self.center_v_btn.setObjectName("transformBtn")
+        self.center_v_btn.setCursor(Qt.PointingHandCursor)
+        self.center_v_btn.setToolTip("Center Vertically: Center layer vertically on canvas")
+
+        self.flip_h_btn = QPushButton("Flip Horizontal")
+        self.flip_h_btn.setIcon(get_icon("flip-h", 13))
+        self.flip_h_btn.setObjectName("transformBtn")
+        self.flip_h_btn.setCursor(Qt.PointingHandCursor)
+        self.flip_h_btn.setToolTip("Flip Horizontal: Mirror layer horizontally across center")
+
+        self.flip_v_btn = QPushButton("Flip Vertical")
+        self.flip_v_btn.setIcon(get_icon("flip-v", 13))
+        self.flip_v_btn.setObjectName("transformBtn")
+        self.flip_v_btn.setCursor(Qt.PointingHandCursor)
+        self.flip_v_btn.setToolTip("Flip Vertical: Mirror layer vertically across center")
+
+        right_layout.addWidget(self.fit_screen_btn)
+        right_layout.addWidget(self.stretch_screen_btn)
+        right_layout.addWidget(self.center_btn)
+        right_layout.addWidget(self.center_h_btn)
+        right_layout.addWidget(self.center_v_btn)
+        right_layout.addWidget(self.flip_h_btn)
+        right_layout.addWidget(self.flip_v_btn)
+        right_layout.addStretch()
+
+        stacks_layout.addWidget(left_container, stretch=1)
+        stacks_layout.addWidget(divider)
+        stacks_layout.addWidget(right_container)
+
+        transform_layout.addLayout(stacks_layout)
+
+        bottom_dock.addWidget(transform_frame, stretch=5)
+
+        main_layout.addLayout(bottom_dock)
+        self._update_transform_controls(None)
+
+    # ---------------- Signals & Event Binding ----------------
+
+    def _init_signals(self):
+        # Scene Manager
+        self.scene_manager.scenes_list_changed.connect(self._refresh_scenes_list)
+        self.scene_manager.active_scene_changed.connect(self._on_active_scene_changed)
+
+        # Scene UI Controls
+        self.scenes_list.currentRowChanged.connect(self._on_scene_selection_changed)
+        self.add_scene_btn.clicked.connect(self._add_scene_dialog)
+        self.remove_scene_btn.clicked.connect(self._remove_current_scene)
+
+        # Sources UI Controls
+        self.sources_list.currentRowChanged.connect(self._on_source_selection_changed)
+        self.add_source_btn.clicked.connect(self._add_media_dialog)
+        self.remove_source_btn.clicked.connect(self._remove_current_source)
+        self.move_up_btn.clicked.connect(self._move_source_up)
+        self.move_down_btn.clicked.connect(self._move_source_down)
+        self.vis_toggle_btn.clicked.connect(self._toggle_source_visibility)
+
+        # Canvas Interactions
+        self.canvas_widget.item_selected.connect(self._on_canvas_item_selected)
+        self.canvas_widget.transform_changed.connect(self._on_canvas_transform_changed)
+
+        # Transform Inputs
+        self.pos_x_spin.valueChanged.connect(self._on_transform_input_changed)
+        self.pos_y_spin.valueChanged.connect(self._on_transform_input_changed)
+        self.width_spin.valueChanged.connect(self._on_transform_input_changed)
+        self.height_spin.valueChanged.connect(self._on_transform_input_changed)
+        self.rot_spin.valueChanged.connect(self._on_transform_input_changed)
+        self.fit_screen_btn.clicked.connect(self._fit_selected_to_screen)
+        self.stretch_screen_btn.clicked.connect(self._stretch_selected_to_screen)
+        self.flip_h_btn.clicked.connect(self._flip_selected_horizontal)
+        self.flip_v_btn.clicked.connect(self._flip_selected_vertical)
+        self.center_btn.clicked.connect(self._center_selected_on_screen)
+        self.center_h_btn.clicked.connect(self._center_selected_horizontally)
+        self.center_v_btn.clicked.connect(self._center_selected_vertically)
+
+        # Canvas Context Menu
+        self.canvas_widget.customContextMenuRequested.connect(self._show_canvas_context_menu)
+
+        # Keyboard shortcuts
+        QShortcut(QKeySequence("Ctrl+F"), self, self._fit_selected_to_screen)
+        QShortcut(QKeySequence("Ctrl+S"), self, self._stretch_selected_to_screen)
+        QShortcut(QKeySequence("Ctrl+D"), self, self._center_selected_on_screen)
+
+        # Virtual Camera & Controls
+        self.vcam_toggle_btn.clicked.connect(self._toggle_vcam)
+        self.loop_checkbox.toggled.connect(self._on_loop_toggled)
+
+        # Media Playback & Seeking Toolbar
+        self.media_play_btn.clicked.connect(self._toggle_play_pause)
+        self.media_restart_btn.clicked.connect(self._restart_active_video)
+        self.media_back10_btn.clicked.connect(lambda: self._step_video_ms(-10000))
+        self.media_fwd10_btn.clicked.connect(lambda: self._step_video_ms(10000))
+
+        self.seek_slider.sliderPressed.connect(self._on_slider_pressed)
+        self.seek_slider.sliderMoved.connect(self._on_slider_moved)
+        self.seek_slider.sliderReleased.connect(self._on_slider_released)
+
+        # Play/Pause Shortcut (Space)
+        QShortcut(QKeySequence(Qt.Key_Space), self, self._toggle_play_pause)
+
+        self.res_combo.currentIndexChanged.connect(self._on_res_fps_changed)
+        self.fps_combo.currentIndexChanged.connect(self._on_res_fps_changed)
+        self.audio_device_combo.currentIndexChanged.connect(self._on_audio_device_changed)
+
+        # Stealth Cloaking Dialog
+        self.cloak_btn.clicked.connect(self._open_cloak_dialog)
+
+    # ---------------- Stealth Cloaking Dialog ----------------
+
+    def _open_cloak_dialog(self):
+        dlg = CameraCloakDialog(self)
+        dlg.name_applied.connect(self._on_cloak_name_changed)
+        dlg.exec()
+
+    def _on_cloak_name_changed(self, new_name: str):
+        self.cloak_btn.setText(f"Identity: {new_name}")
+        # If virtual camera is currently streaming, re-cycle it so DirectShow filter re-binds cleanly
+        if self.is_vcam_running:
+            self._stop_vcam()
+            self._start_vcam()
+
+    # ---------------- Master Compositor Loop ----------------
+
+    def _on_master_tick(self):
+        scene = self.scene_manager.active_scene
+        if not scene:
+            return
+
+        # Advance video frames in active scene
+        if self.is_all_playing:
+            scene.update_all_videos()
+
+        # Composite scene layers
+        qimg, bgr = scene.composite(self.target_res[0], self.target_res[1])
+
+        # Push to Virtual Camera writer if running
+        if self.is_vcam_running and self.vcam_writer:
+            self.vcam_writer.write_frame(bgr)
+
+        # Redraw canvas
+        self.canvas_widget.update()
+
+        # Update Media Playback & Seeking Toolbar
+        self._update_media_bar()
+
+    # ---------------- Media Seeking & Playback Controls ----------------
+
+    def _format_time(self, ms: int) -> str:
+        total_sec = max(0, ms // 1000)
+        hrs = total_sec // 3600
+        mins = (total_sec % 3600) // 60
+        secs = total_sec % 60
+        return f"{hrs:02d}:{mins:02d}:{secs:02d}"
+
+    def _get_active_video_item(self) -> Optional[MediaItem]:
+        item = self.canvas_widget.selected_item
+        if item and item.item_type == "video":
+            return item
+        scene = self.scene_manager.active_scene
+        if scene:
+            for it in reversed(scene.items):
+                if it.item_type == "video":
+                    return it
+        return None
+
+    def _update_media_bar(self):
+        video_item = self._get_active_video_item()
+        if video_item:
+            self.media_play_btn.setEnabled(True)
+            self.media_restart_btn.setEnabled(True)
+            self.media_back10_btn.setEnabled(True)
+            self.media_fwd10_btn.setEnabled(True)
+            self.seek_slider.setEnabled(True)
+            self.time_label.setEnabled(True)
+            self.loop_checkbox.setEnabled(True)
+
+            dur_ms = video_item.get_duration_ms()
+            cur_ms = video_item.get_time_ms()
+
+            if dur_ms > 0 and self.seek_slider.maximum() != dur_ms:
+                self.seek_slider.setRange(0, dur_ms)
+
+            if not self.is_slider_dragging:
+                self.seek_slider.setValue(cur_ms)
+                self.time_label.setText(f"{self._format_time(cur_ms)} / {self._format_time(dur_ms)}")
+        else:
+            self.media_play_btn.setEnabled(False)
+            self.media_restart_btn.setEnabled(False)
+            self.media_back10_btn.setEnabled(False)
+            self.media_fwd10_btn.setEnabled(False)
+            self.seek_slider.setEnabled(False)
+            self.seek_slider.setValue(0)
+            self.time_label.setEnabled(False)
+            self.time_label.setText("00:00:00 / 00:00:00")
+            self.loop_checkbox.setEnabled(False)
+
+    def _on_slider_pressed(self):
+        self.is_slider_dragging = True
+
+    def _on_slider_moved(self, val: int):
+        self.is_slider_dragging = True
+        video_item = self._get_active_video_item()
+        if video_item:
+            video_item.seek_ms(val)
+            dur = video_item.get_duration_ms()
+            self.time_label.setText(f"{self._format_time(val)} / {self._format_time(dur)}")
+
+    def _on_slider_released(self):
+        self.is_slider_dragging = False
+        val = self.seek_slider.value()
+        video_item = self._get_active_video_item()
+        if video_item:
+            video_item.seek_ms(val)
+            dur = video_item.get_duration_ms()
+            self.time_label.setText(f"{self._format_time(val)} / {self._format_time(dur)}")
+
+    def _step_video_ms(self, delta_ms: int):
+        video_item = self._get_active_video_item()
+        if video_item:
+            cur = video_item.get_time_ms()
+            dur = video_item.get_duration_ms()
+            new_pos = max(0, min(dur if dur > 0 else cur + delta_ms, cur + delta_ms))
+            video_item.seek_ms(new_pos)
+            self.seek_slider.setValue(new_pos)
+            self.time_label.setText(f"{self._format_time(new_pos)} / {self._format_time(dur)}")
+
+    def _restart_active_video(self):
+        video_item = self._get_active_video_item()
+        if video_item:
+            video_item.restart()
+            dur = video_item.get_duration_ms()
+            self.seek_slider.setValue(0)
+            self.time_label.setText(f"00:00:00 / {self._format_time(dur)}")
+            self.is_all_playing = True
+            self._sync_play_buttons(True)
+
+    def _sync_play_buttons(self, is_playing: bool):
+        if is_playing:
+            self.media_play_btn.setIcon(get_icon("pause", 13))
+            self.media_play_btn.setToolTip("Pause Video (Space)")
+        else:
+            self.media_play_btn.setIcon(get_icon("play", 13))
+            self.media_play_btn.setToolTip("Play Video (Space)")
+
+    # ---------------- Single Play/Pause Toggle ----------------
+
+    def _toggle_play_pause(self):
+        self.is_all_playing = not self.is_all_playing
+
+        scene = self.scene_manager.active_scene
+        if scene:
+            for item in scene.items:
+                if item.item_type == "video":
+                    item.set_playing(self.is_all_playing)
+
+        self._sync_play_buttons(self.is_all_playing)
+
+    def _on_loop_toggled(self, loop: bool):
+        scene = self.scene_manager.active_scene
+        if scene:
+            for item in scene.items:
+                if item.item_type == "video":
+                    item.set_loop(loop)
+
+    # ---------------- Scenes Management ----------------
+
+    def _refresh_scenes_list(self):
+        self.scenes_list.blockSignals(True)
+        self.scenes_list.clear()
+        for name in self.scene_manager.scenes.keys():
+            item = QListWidgetItem(name)
+            item.setIcon(get_icon("film", 14))
+            item.setData(Qt.UserRole, name)
+            self.scenes_list.addItem(item)
+            if name == self.scene_manager.active_scene_name:
+                self.scenes_list.setCurrentItem(item)
+        self.scenes_list.blockSignals(False)
+
+    def _on_scene_selection_changed(self, row: int):
+        if row >= 0:
+            item = self.scenes_list.item(row)
+            if item:
+                scene_name = item.data(Qt.UserRole)
+                self.scene_manager.set_active_scene(scene_name)
+
+    def _on_active_scene_changed(self, name: str):
+        scene = self.scene_manager.active_scene
+        self.canvas_widget.set_scene(scene)
+        self._refresh_sources_list()
+
+    def _add_scene_dialog(self):
+        name, ok = QInputDialog.getText(
+            self,
+            "Add Scene",
+            "Scene Name:",
+            text=f"Scene {len(self.scene_manager.scenes) + 1}",
+        )
+        if ok and name.strip():
+            self.scene_manager.create_scene(name.strip())
+            self.scene_manager.set_active_scene(name.strip())
+
+    def _remove_current_scene(self):
+        if len(self.scene_manager.scenes) <= 1:
+            return
+        name = self.scene_manager.active_scene_name
+        if name:
+            self.scene_manager.remove_scene(name)
+
+    # ---------------- Sources & Z-Index Management ----------------
+
+    def _refresh_sources_list(self):
+        self.sources_list.blockSignals(True)
+        self.sources_list.clear()
+
+        scene = self.scene_manager.active_scene
+        if scene:
+            for item in reversed(scene.items):
+                icon_name = "image" if item.item_type == "photo" else "film"
+                vis_tag = "" if item.visible else " (Hidden)"
+                list_item = QListWidgetItem(f"{item.name}{vis_tag}")
+                list_item.setIcon(get_icon(icon_name, 14))
+                list_item.setData(Qt.UserRole, item)
+                self.sources_list.addItem(list_item)
+                if item == self.canvas_widget.selected_item:
+                    self.sources_list.setCurrentItem(list_item)
+
+        self.sources_list.blockSignals(False)
+
+    def _on_source_selection_changed(self, row: int):
+        if row >= 0:
+            list_item = self.sources_list.item(row)
+            if list_item:
+                item = list_item.data(Qt.UserRole)
+                self.canvas_widget.select_item(item)
+
+    def _add_media_dialog(self):
+        filters = (
+            "All Media (*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.avi *.mov *.webm);;"
+            "Photos (*.png *.jpg *.jpeg *.bmp *.webp);;"
+            "Videos (*.mp4 *.mkv *.avi *.mov *.webm);;"
+            "All Files (*.*)"
+        )
+        file_path, _ = QFileDialog.getOpenFileName(self, "Add Media to Scene", "", filters)
+        if not file_path:
+            return
+
+        scene = self.scene_manager.active_scene
+        if scene:
+            ext = os.path.splitext(file_path)[1].lower()
+            item_type = (
+                "video"
+                if ext in [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
+                else "photo"
+            )
+            name = os.path.basename(file_path)
+
+            new_item = MediaItem(
+                name=name,
+                file_path=file_path,
+                item_type=item_type,
+                canvas_w=self.target_res[0],
+                canvas_h=self.target_res[1],
+                parent=self,
+            )
+            current_dev = self.audio_device_combo.currentData()
+            if current_dev:
+                new_item.set_audio_device(current_dev)
+
+            scene.add_item(new_item)
+            self.canvas_widget.select_item(new_item)
+            self._refresh_sources_list()
+
+    def _remove_current_source(self):
+        scene = self.scene_manager.active_scene
+        item = self.canvas_widget.selected_item
+        if scene and item:
+            scene.remove_item(item)
+            self.canvas_widget.select_item(None)
+            self._refresh_sources_list()
+
+    def _move_source_up(self):
+        scene = self.scene_manager.active_scene
+        item = self.canvas_widget.selected_item
+        if scene and item:
+            scene.move_up(item)
+            self._refresh_sources_list()
+
+    def _move_source_down(self):
+        scene = self.scene_manager.active_scene
+        item = self.canvas_widget.selected_item
+        if scene and item:
+            scene.move_down(item)
+            self._refresh_sources_list()
+
+    def _toggle_source_visibility(self):
+        item = self.canvas_widget.selected_item
+        if item:
+            item.visible = not item.visible
+            self._refresh_sources_list()
+            self.canvas_widget.update()
+
+    # ---------------- Transform Properties Sync ----------------
+
+    def _on_canvas_item_selected(self, item: Optional[MediaItem]):
+        self._update_transform_controls(item)
+        self._refresh_sources_list()
+
+    def _on_canvas_transform_changed(self, item: MediaItem):
+        self._update_transform_controls(item)
+
+    def _get_target_transform_item(self) -> Optional[MediaItem]:
+        if self.canvas_widget.selected_item:
+            return self.canvas_widget.selected_item
+        scene = self.scene_manager.active_scene
+        if scene and scene.items:
+            target = scene.items[-1]
+            self.canvas_widget.select_item(target)
+            return target
+        return None
+
+    def _update_transform_controls(self, item: Optional[MediaItem]):
+        self._block_transform_signals(True)
+        if item:
+            self.pos_x_spin.setEnabled(True)
+            self.pos_y_spin.setEnabled(True)
+            self.width_spin.setEnabled(True)
+            self.height_spin.setEnabled(True)
+            self.rot_spin.setEnabled(True)
+
+            self.pos_x_spin.setValue(round(item.pos_x, 1))
+            self.pos_y_spin.setValue(round(item.pos_y, 1))
+            self.width_spin.setValue(round(item.width, 1))
+            self.height_spin.setValue(round(item.height, 1))
+            self.rot_spin.setValue(round(item.rotation, 1))
+        else:
+            self.pos_x_spin.setEnabled(False)
+            self.pos_y_spin.setEnabled(False)
+            self.width_spin.setEnabled(False)
+            self.height_spin.setEnabled(False)
+            self.rot_spin.setEnabled(False)
+
+        # Quick transform buttons stay interactive and hover-responsive at all times
+        self.fit_screen_btn.setEnabled(True)
+        self.stretch_screen_btn.setEnabled(True)
+        self.flip_h_btn.setEnabled(True)
+        self.flip_v_btn.setEnabled(True)
+        self.center_btn.setEnabled(True)
+        self.center_h_btn.setEnabled(True)
+        self.center_v_btn.setEnabled(True)
+        self._block_transform_signals(False)
+
+    def _block_transform_signals(self, block: bool):
+        self.pos_x_spin.blockSignals(block)
+        self.pos_y_spin.blockSignals(block)
+        self.width_spin.blockSignals(block)
+        self.height_spin.blockSignals(block)
+        self.rot_spin.blockSignals(block)
+
+    def _on_transform_input_changed(self):
+        item = self.canvas_widget.selected_item
+        if item and not item.locked:
+            item.pos_x = self.pos_x_spin.value()
+            item.pos_y = self.pos_y_spin.value()
+            item.width = self.width_spin.value()
+            item.height = self.height_spin.value()
+            item.rotation = self.rot_spin.value()
+            self.canvas_widget.update()
+
+    def _fit_selected_to_screen(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            cw, ch = self.target_res
+            nw = max(1.0, float(item.native_width if item.native_width > 0 else item.width))
+            nh = max(1.0, float(item.native_height if item.native_height > 0 else item.height))
+            scale = min(cw / nw, ch / nh)
+            item.width = nw * scale
+            item.height = nh * scale
+            item.pos_x = (cw - item.width) / 2.0
+            item.pos_y = (ch - item.height) / 2.0
+            item.rotation = 0.0
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _stretch_selected_to_screen(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            cw, ch = self.target_res
+            item.pos_x = 0.0
+            item.pos_y = 0.0
+            item.width = float(cw)
+            item.height = float(ch)
+            item.rotation = 0.0
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _center_selected_on_screen(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            cw, ch = self.target_res
+            item.pos_x = (cw - item.width) / 2.0
+            item.pos_y = (ch - item.height) / 2.0
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _center_selected_horizontally(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            cw, _ = self.target_res
+            item.pos_x = (cw - item.width) / 2.0
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _center_selected_vertically(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            _, ch = self.target_res
+            item.pos_y = (ch - item.height) / 2.0
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _flip_selected_horizontal(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            item.flip_h = not getattr(item, "flip_h", False)
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _flip_selected_vertical(self):
+        item = self._get_target_transform_item()
+        if item and not item.locked:
+            item.flip_v = not getattr(item, "flip_v", False)
+            self._update_transform_controls(item)
+            self.canvas_widget.update()
+
+    def _show_canvas_context_menu(self, pos: QPoint):
+        item = self._get_target_transform_item()
+        if not item:
+            return
+
+        menu = QMenu(self)
+        act_flip_h = menu.addAction("Flip Horizontal")
+        act_flip_v = menu.addAction("Flip Vertical")
+        menu.addSeparator()
+        act_fit = menu.addAction("Fit to screen\tCtrl+F")
+        act_stretch = menu.addAction("Stretch to screen\tCtrl+S")
+        act_center = menu.addAction("Center to screen\tCtrl+D")
+        act_center_v = menu.addAction("Center Vertically")
+        act_center_h = menu.addAction("Center Horizontally")
+
+        act_flip_h.triggered.connect(self._flip_selected_horizontal)
+        act_flip_v.triggered.connect(self._flip_selected_vertical)
+        act_fit.triggered.connect(self._fit_selected_to_screen)
+        act_stretch.triggered.connect(self._stretch_selected_to_screen)
+        act_center.triggered.connect(self._center_selected_on_screen)
+        act_center_v.triggered.connect(self._center_selected_vertically)
+        act_center_h.triggered.connect(self._center_selected_horizontally)
+
+        menu.exec(self.canvas_widget.mapToGlobal(pos))
+
+    # ---------------- Virtual Camera Output ----------------
+
+    def _on_res_fps_changed(self):
+        res_idx = self.res_combo.currentIndex()
+        if res_idx == 0:
+            self.target_res = (1920, 1080)
+        elif res_idx == 1:
+            self.target_res = (1280, 720)
+        else:
+            self.target_res = (854, 480)
+
+        fps_idx = self.fps_combo.currentIndex()
+        self.target_fps = 30 if fps_idx == 0 else 60
+
+        self.canvas_widget.set_canvas_resolution(self.target_res[0], self.target_res[1])
+
+        if self.is_vcam_running:
+            self._stop_vcam()
+            self._start_vcam()
+
+    def _toggle_vcam(self):
+        if self.is_vcam_running:
+            self._stop_vcam()
+        else:
+            self._start_vcam()
+
+    def _start_vcam(self):
+        w, h = self.target_res
+        fps = self.target_fps
+        self.vcam_writer = DecoyVirtualCamWriter(width=w, height=h, fps=fps)
+
+        if self.vcam_writer.start():
+            self.is_vcam_running = True
+            self.vcam_toggle_btn.setText("  Stop Virtual Camera")
+            self.vcam_toggle_btn.setIcon(get_icon("camera-dark", 16))
+            self.vcam_toggle_btn.setObjectName("primaryActionBtnActive")
+            self.vcam_toggle_btn.style().unpolish(self.vcam_toggle_btn)
+            self.vcam_toggle_btn.style().polish(self.vcam_toggle_btn)
+
+            self.status_badge.setText("LIVE")
+            self.status_badge.setObjectName("statusBadgeLive")
+            self.status_badge.style().unpolish(self.status_badge)
+            self.status_badge.style().polish(self.status_badge)
+
+            self.canvas_widget.set_live_status(True, f"{w}x{h} @ {fps}fps")
+            self.res_combo.setEnabled(False)
+            self.fps_combo.setEnabled(False)
+
+    def _stop_vcam(self):
+        if self.vcam_writer:
+            self.vcam_writer.stop()
+            self.vcam_writer = None
+
+        self.is_vcam_running = False
+        self.vcam_toggle_btn.setText("  Start Virtual Camera")
+        self.vcam_toggle_btn.setIcon(get_icon("camera", 16))
+        self.vcam_toggle_btn.setObjectName("primaryActionBtn")
+        self.vcam_toggle_btn.style().unpolish(self.vcam_toggle_btn)
+        self.vcam_toggle_btn.style().polish(self.vcam_toggle_btn)
+
+        self.status_badge.setText("OFFLINE")
+        self.status_badge.setObjectName("statusBadgeOffline")
+        self.status_badge.style().unpolish(self.status_badge)
+        self.status_badge.style().polish(self.status_badge)
+
+        self.canvas_widget.set_live_status(False, "OFFLINE")
+        self.res_combo.setEnabled(True)
+        self.fps_combo.setEnabled(True)
+
+    # ---------------- Audio Setup ----------------
+
+    def _populate_audio_devices(self):
+        self.audio_device_combo.clear()
+        devices = MediaSource.get_audio_devices()
+
+        preferred_idx = 0
+        for idx, dev in enumerate(devices):
+            desc = dev.description()
+            tag = ""
+            if "cable" in desc.lower() or "virtual" in desc.lower():
+                tag = " [Virtual Cable]"
+                preferred_idx = idx
+
+            self.audio_device_combo.addItem(f"{desc}{tag}", dev)
+
+        if devices:
+            self.audio_device_combo.setCurrentIndex(preferred_idx)
+
+    def _on_audio_device_changed(self, index: int):
+        dev = self.audio_device_combo.itemData(index)
+        if dev:
+            scene = self.scene_manager.active_scene
+            if scene:
+                for item in scene.items:
+                    item.set_audio_device(dev)
+
+    def closeEvent(self, event):
+        self._stop_vcam()
+        self.master_timer.stop()
+        for scene in self.scene_manager.scenes.values():
+            scene.close()
+        super().closeEvent(event)
+
+    def _toggle_maximize(self):
+        if self.isMaximized():
+            self.showNormal()
+            self.btn_maximize.setText("\uE922")
+            self.btn_maximize.setToolTip("Maximize")
+        else:
+            self.showMaximized()
+            self.btn_maximize.setText("\uE923")
+            self.btn_maximize.setToolTip("Restore")
+
+    def _title_bar_mouse_press(self, event):
+        if event.button() == Qt.LeftButton:
+            if not self.isMaximized() and event.position().y() <= self.BORDER_WIDTH:
+                if self.windowHandle():
+                    self.windowHandle().startSystemResize(Qt.TopEdge)
+                    event.accept()
+                    return
+            if self.windowHandle():
+                self.windowHandle().startSystemMove()
+
+    def _title_bar_double_click(self, event):
+        if event.button() == Qt.LeftButton:
+            self._toggle_maximize()
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.WindowStateChange:
+            if hasattr(self, "btn_maximize"):
+                if self.isMaximized():
+                    self.btn_maximize.setText("\uE923")
+                    self.btn_maximize.setToolTip("Restore")
+                else:
+                    self.btn_maximize.setText("\uE922")
+                    self.btn_maximize.setToolTip("Maximize")
+        super().changeEvent(event)
+
+    BORDER_WIDTH = 8
+
+    def _apply_win32_window_styles(self):
+        """Applies native Win32 window styles and DWM frame extension for full Windows 11 Snap support and drop shadow."""
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(self.winId())
+            style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+            style |= (WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
+            user32.SetWindowLongW(hwnd, GWL_STYLE, style)
+
+            margins = MARGINS(1, 1, 1, 1)
+            dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
+
+            SWP_FRAMECHANGED = 0x0020
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_NOZORDER = 0x0004
+            user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
+        except Exception:
+            pass
+
+    def _apply_win32_taskbar_icon(self):
+        """Forces native high-resolution Win32 icons on window HWND for Windows Taskbar."""
+        if sys.platform != "win32":
+            return
+        try:
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            ico_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
+            if not os.path.exists(ico_path):
+                return
+
+            hwnd = int(self.winId())
+
+            # Load full-resolution icon without LR_DEFAULTSIZE so Windows Taskbar renders it large, bold and sharp
+            hicon_big = user32.LoadImageW(None, ico_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE)
+            hicon_small = user32.LoadImageW(None, ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+
+            if hicon_big:
+                user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+            if hicon_small:
+                user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+        except Exception:
+            pass
+
+    def _center_on_screen(self):
+        """Centers the window on the active display monitor work area."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            avail = screen.availableGeometry()
+            geo = self.frameGeometry()
+            w = geo.width() if geo.width() > 0 else self.width()
+            h = geo.height() if geo.height() > 0 else self.height()
+            x = avail.x() + max(0, (avail.width() - w) // 2)
+            y = avail.y() + max(0, (avail.height() - h) // 2)
+            self.move(x, y)
+
+    def _set_max_btn_hover(self, is_hover: bool):
+        """Sets visual hover styling on maximize button during non-client HTMAXBUTTON hit testing."""
+        if not hasattr(self, "btn_maximize") or self.btn_maximize is None:
+            return
+        if self.btn_maximize.property("hover") != is_hover:
+            self.btn_maximize.setProperty("hover", is_hover)
+            self.btn_maximize.style().unpolish(self.btn_maximize)
+            self.btn_maximize.style().polish(self.btn_maximize)
+            self.btn_maximize.update()
+
+    def _set_max_btn_pressed(self, is_pressed: bool):
+        """Sets visual pressed styling on maximize button during non-client HTMAXBUTTON click."""
+        if not hasattr(self, "btn_maximize") or self.btn_maximize is None:
+            return
+        if self.btn_maximize.property("pressed") != is_pressed:
+            self.btn_maximize.setProperty("pressed", is_pressed)
+            self.btn_maximize.style().unpolish(self.btn_maximize)
+            self.btn_maximize.style().polish(self.btn_maximize)
+            self.btn_maximize.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_win32_window_styles()
+        self._apply_win32_taskbar_icon()
+        if not self._has_initially_centered:
+            self._has_initially_centered = True
+            self._center_on_screen()
+
+    def nativeEvent(self, eventType, message):
+        """Handles native Win32 messages to support Windows 11 Snap Bar (drag to top), Snap Layouts flyout, and outward border resizing."""
+        if sys.platform != "win32":
+            return super().nativeEvent(eventType, message)
+
+        msg = MSG.from_address(int(message))
+        hwnd = msg.hwnd
+
+        if msg.message == WM_GETMINMAXINFO:
+            mmi = MINMAXINFO.from_address(msg.lParam)
+            dpr = self.devicePixelRatio()
+            mmi.ptMinTrackSize.x = int(self.minimumWidth() * dpr)
+            mmi.ptMinTrackSize.y = int(self.minimumHeight() * dpr)
+            return True, 0
+
+        elif msg.message == WM_NCCALCSIZE:
+            # Strip native caption and frame so custom black titlebar fills the window
+            if msg.wParam:
+                placement = WINDOWPLACEMENT()
+                placement.length = ctypes.sizeof(WINDOWPLACEMENT)
+                user32.GetWindowPlacement(hwnd, ctypes.byref(placement))
+
+                if placement.showCmd == SW_MAXIMIZE:
+                    # In maximized state, prevent extending past screen / over taskbar
+                    hmonitor = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+                    mInfo = MONITORINFOEXW()
+                    mInfo.cbSize = ctypes.sizeof(MONITORINFOEXW)
+                    if user32.GetMonitorInfoW(hmonitor, ctypes.byref(mInfo)):
+                        params = NCCALCSIZE_PARAMS.from_address(msg.lParam)
+                        params.rgrc[0] = mInfo.rcWork
+                return True, 0
+
+        elif msg.message == WM_NCHITTEST:
+            # Physical screen coordinates from Windows lParam
+            x = ctypes.c_short(msg.lParam & 0xFFFF).value
+            y = ctypes.c_short((msg.lParam >> 16) & 0xFFFF).value
+
+            # Convert physical screen coordinates to physical client coordinates via Win32 ScreenToClient
+            pt = wintypes.POINT(x, y)
+            user32.ScreenToClient(hwnd, ctypes.byref(pt))
+
+            # Normalize physical pixels to logical Qt coordinates using devicePixelRatio
+            # This is critical on High-DPI screens (e.g. 125%/150%) so coordinates match Qt layout exactly
+            dpr = self.devicePixelRatio()
+            lx = pt.x / dpr
+            ly = pt.y / dpr
+            w = self.width()
+            h = self.height()
+            b = self.BORDER_WIDTH
+
+            # 1. Native border resizing (including outward top-side resizing)
+            if not self.isMaximized():
+                if ly <= b:
+                    self._set_max_btn_hover(False)
+                    if lx <= b:
+                        return True, HTTOPLEFT
+                    if lx >= w - b:
+                        return True, HTTOPRIGHT
+                    return True, HTTOP
+                if ly >= h - b:
+                    self._set_max_btn_hover(False)
+                    if lx <= b:
+                        return True, HTBOTTOMLEFT
+                    if lx >= w - b:
+                        return True, HTBOTTOMRIGHT
+                    return True, HTBOTTOM
+                if lx <= b:
+                    self._set_max_btn_hover(False)
+                    return True, HTLEFT
+                if lx >= w - b:
+                    self._set_max_btn_hover(False)
+                    return True, HTRIGHT
+
+            # 2. Custom Title Bar Area
+            if hasattr(self, "title_bar") and ly < self.title_bar.height():
+                tb_pos = self.title_bar.mapFromParent(QPoint(int(lx), int(ly)))
+                if hasattr(self, "btn_close") and self.btn_close.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(False)
+                    return True, HTCLIENT
+                if hasattr(self, "btn_maximize") and self.btn_maximize.geometry().contains(tb_pos):
+                    # Set visual hover state on custom button AND return HTMAXBUTTON for Win11 Snap Layouts!
+                    self._set_max_btn_hover(True)
+                    return True, HTMAXBUTTON
+                if hasattr(self, "btn_minimize") and self.btn_minimize.geometry().contains(tb_pos):
+                    self._set_max_btn_hover(False)
+                    return True, HTCLIENT
+
+                self._set_max_btn_hover(False)
+                # Returning HTCAPTION enables:
+                # - Native Windows 11 Snap Bar when dragged to the top of screen!
+                # - Aero Snap to screen edges
+                # - Smooth native window dragging and double-click to maximize/restore
+                return True, HTCAPTION
+
+            self._set_max_btn_hover(False)
+            return True, HTCLIENT
+
+        elif msg.message == WM_NCLBUTTONDOWN:
+            if msg.wParam == HTMAXBUTTON:
+                self._set_max_btn_pressed(True)
+                return True, 0
+
+        elif msg.message == WM_NCLBUTTONUP:
+            if msg.wParam == HTMAXBUTTON:
+                self._set_max_btn_pressed(False)
+                self._toggle_maximize()
+                return True, 0
+
+        elif msg.message == 0x02A2:  # WM_NCMOUSELEAVE
+            self._set_max_btn_hover(False)
+            self._set_max_btn_pressed(False)
+            return True, 0
+
+        return super().nativeEvent(eventType, message)
+
+    # Fallback mouse move/press events for non-Win32 platforms
+    def mouseMoveEvent(self, event):
+        if sys.platform != "win32":
+            if self.isMaximized():
+                self.unsetCursor()
+                super().mouseMoveEvent(event)
+                return
+
+            pos = event.position().toPoint()
+            w = self.width()
+            h = self.height()
+            b = self.BORDER_WIDTH
+
+            on_left = pos.x() <= b
+            on_right = pos.x() >= w - b
+            on_top = pos.y() <= b
+            on_bottom = pos.y() >= h - b
+
+            if (on_top and on_left) or (on_bottom and on_right):
+                self.setCursor(Qt.SizeFDiagCursor)
+            elif (on_top and on_right) or (on_bottom and on_left):
+                self.setCursor(Qt.SizeBDiagCursor)
+            elif on_left or on_right:
+                self.setCursor(Qt.SizeHorCursor)
+            elif on_top or on_bottom:
+                self.setCursor(Qt.SizeVerCursor)
+            else:
+                self.unsetCursor()
+
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        if sys.platform != "win32":
+            if event.button() == Qt.LeftButton and not self.isMaximized():
+                pos = event.position().toPoint()
+                w = self.width()
+                h = self.height()
+                b = self.BORDER_WIDTH
+
+                edges = Qt.Edge(0)
+                if pos.x() <= b:
+                    edges |= Qt.LeftEdge
+                elif pos.x() >= w - b:
+                    edges |= Qt.RightEdge
+                if pos.y() <= b:
+                    edges |= Qt.TopEdge
+                elif pos.y() >= h - b:
+                    edges |= Qt.BottomEdge
+
+                if edges and self.windowHandle():
+                    self.windowHandle().startSystemResize(edges)
+                    event.accept()
+                    return
+
+        super().mousePressEvent(event)

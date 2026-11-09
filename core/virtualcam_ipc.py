@@ -1,0 +1,221 @@
+"""
+Decoy Virtual Camera Shared Memory IPC
+DirectShow kernel-level frame streaming pipeline.
+
+Protocol Details:
+- Named File Mapping: "OBSVirtualCamVideo" (COM driver mapping contract)
+- Access: PAGE_READWRITE / FILE_MAP_ALL_ACCESS
+- Pixel Format: NV12 (Y plane followed by interleaved UV plane)
+- Buffering: Triple-buffered with 32-byte alignment
+- Header Layout (uint32 array at mapped offset 0x0):
+    0x00: write_counter (uint32) - incremented on each frame push
+    0x04: read_counter  (uint32) - updated to match write_counter after copy
+    0x08: state         (uint32) - 2: streaming/active, 3: stopping/stopped
+    0x0c: offset_buf0   (uint32) - 0x60
+    0x10: offset_buf1   (uint32) - aligned offset for buffer 1
+    0x14: offset_buf2   (uint32) - aligned offset for buffer 2
+    0x18: reserved      (uint32) - 0
+    0x1c: width         (uint32) - frame width
+    0x20: height        (uint32) - frame height
+    0x24: reserved      (uint32) - 0
+    0x28: interval      (uint64) - frame interval in 100-nanosecond units (10,000,000 // fps)
+- Buffer Frame Start: offset + 0x20 (first 0x20 bytes reserved for frame header/timestamp)
+"""
+
+import ctypes
+from ctypes import wintypes
+import threading
+import numpy as np
+import cv2
+
+kernel32 = ctypes.windll.kernel32
+
+INVALID_HANDLE_VALUE = wintypes.HANDLE(-1)
+PAGE_READWRITE = 0x04
+FILE_MAP_ALL_ACCESS = 0xF001F
+
+# Setup Win32 function signatures
+kernel32.CreateFileMappingW.argtypes = [
+    wintypes.HANDLE,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.LPCWSTR,
+]
+kernel32.CreateFileMappingW.restype = wintypes.HANDLE
+
+kernel32.MapViewOfFile.argtypes = [
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    ctypes.c_size_t,
+]
+kernel32.MapViewOfFile.restype = ctypes.c_void_p
+
+kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+kernel32.UnmapViewOfFile.restype = wintypes.BOOL
+
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+
+def bgr_to_nv12(bgr: np.ndarray) -> bytes:
+    """Convert BGR uint8 image to NV12 byte stream."""
+    h, w = bgr.shape[:2]
+    # Ensure dimensions are even
+    if h % 2 != 0 or w % 2 != 0:
+        h = (h // 2) * 2
+        w = (w // 2) * 2
+        bgr = cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA)
+
+    i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+    y = i420[:h]
+    u = i420[h : h + h // 4].reshape(-1)
+    v = i420[h + h // 4 :].reshape(-1)
+
+    uv = np.empty(h * w // 2, dtype=np.uint8)
+    uv[0::2] = u
+    uv[1::2] = v
+    uv = uv.reshape((h // 2, w))
+
+    return np.vstack((y, uv)).tobytes()
+
+
+class DecoyVirtualCamWriter:
+    """Writer for Decoy Virtual Camera shared memory interface."""
+
+    def __init__(self, width: int = 1280, height: int = 720, fps: int = 30):
+        self.width = (width // 2) * 2
+        self.height = (height // 2) * 2
+        self.fps = fps
+        self.interval = 10_000_000 // fps  # 100ns units
+
+        self.frame_size = self.width * self.height * 3 // 2
+        # Alignments reversed from win-dshow.dll FUN_18000e260:
+        self.offset0 = 0x60
+        self.offset1 = (self.frame_size + 0x9F) & ~0x1F
+        self.offset2 = (self.frame_size + 0x3F + self.offset1) & ~0x1F
+        self.total_size = (self.frame_size + 0x3F + self.offset2) & ~0x1F
+
+        self.buf_offsets = [self.offset0, self.offset1, self.offset2]
+
+        self.h_map = None
+        self.p_buf = None
+        self.write_counter = 0
+        self.is_active = False
+        self._lock = threading.Lock()
+
+    def start(self) -> bool:
+        """Create named shared memory mapping and initialize header."""
+        with self._lock:
+            if self.is_active:
+                return True
+
+            self.h_map = kernel32.CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                self.total_size,
+                "OBSVirtualCamVideo",
+            )
+            if not self.h_map:
+                print(f"[VirtualCam] Failed to create file mapping. Error: {ctypes.GetLastError()}")
+                return False
+
+            self.p_buf = kernel32.MapViewOfFile(
+                self.h_map, FILE_MAP_ALL_ACCESS, 0, 0, self.total_size
+            )
+            if not self.p_buf:
+                kernel32.CloseHandle(self.h_map)
+                self.h_map = None
+                print(f"[VirtualCam] Failed to map view. Error: {ctypes.GetLastError()}")
+                return False
+
+            # Zero initialize mapping header
+            ctypes.memset(self.p_buf, 0, self.total_size)
+
+            # Write header
+            header = (ctypes.c_uint32 * (self.total_size // 4)).from_address(self.p_buf)
+            header[0] = 0  # write_counter
+            header[1] = 0  # read_counter
+            header[2] = 2  # state: 2 = active
+            header[3] = self.offset0
+            header[4] = self.offset1
+            header[5] = self.offset2
+            header[6] = 0
+            header[7] = self.width  # width at 0x1c
+            header[8] = self.height  # height at 0x20
+            header[9] = 0
+            header[10] = self.interval & 0xFFFFFFFF  # interval low at 0x28
+            header[11] = (self.interval >> 32) & 0xFFFFFFFF  # interval high at 0x2c
+
+            # Initialize all 3 triple buffers with pure black NV12 (Y=0, UV=128)
+            # In NV12, all zeros decodes as green. UV=128 decodes as pure black.
+            y_black = np.zeros((self.height, self.width), dtype=np.uint8)
+            uv_black = np.full((self.height // 2, self.width), 128, dtype=np.uint8)
+            black_nv12 = np.vstack((y_black, uv_black)).tobytes()
+
+            for off in self.buf_offsets:
+                dest = self.p_buf + off + 0x20
+                ctypes.memmove(dest, black_nv12, len(black_nv12))
+
+            self.write_counter = 0
+            self.is_active = True
+            print(
+                f"[VirtualCam] Started mapping '{self.width}x{self.height} @ {self.fps}fps' "
+                f"(size: {self.total_size} bytes, handle: {self.h_map})"
+            )
+            return True
+
+    def write_frame(self, bgr_image: np.ndarray):
+        """Send a BGR frame into the shared memory."""
+        with self._lock:
+            if not self.is_active or not self.p_buf:
+                return
+
+            h, w = bgr_image.shape[:2]
+            if w != self.width or h != self.height:
+                bgr_image = cv2.resize(
+                    bgr_image, (self.width, self.height), interpolation=cv2.INTER_LINEAR
+                )
+
+            nv12_bytes = bgr_to_nv12(bgr_image)
+            buf_idx = self.write_counter % 3
+            dest_offset = self.buf_offsets[buf_idx] + 0x20
+            dest_ptr = self.p_buf + dest_offset
+
+            ctypes.memmove(dest_ptr, nv12_bytes, len(nv12_bytes))
+
+            self.write_counter += 1
+
+            header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
+            header[0] = self.write_counter
+            header[1] = self.write_counter
+
+    def stop(self):
+        """Signal stop (state = 3), unmap view, and close handle."""
+        with self._lock:
+            if not self.is_active:
+                return
+
+            self.is_active = False
+
+            if self.p_buf:
+                header = (ctypes.c_uint32 * 3).from_address(self.p_buf)
+                header[2] = 3  # state = 3 (stopped)
+                kernel32.UnmapViewOfFile(self.p_buf)
+                self.p_buf = None
+
+            if self.h_map:
+                kernel32.CloseHandle(self.h_map)
+                self.h_map = None
+
+            print("[VirtualCam] Stopped and unmapped shared memory.")
+
+
+# Backward compatibility alias
+OBSVirtualCamWriter = DecoyVirtualCamWriter
+

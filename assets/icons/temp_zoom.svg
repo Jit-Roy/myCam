@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="290 230 670 670" width="512" height="512">
+  <title>Decoy logo</title>
+  <defs>
+    <radialGradient id="sun" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#f10f0f"/>
+      <stop offset="1" stop-color="#a30000"/>
+    </radialGradient>
+    <linearGradient id="lapel" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#a0a0a0"/>
+      <stop offset="0.55" stop-color="#6e6e6e"/>
+      <stop offset="1" stop-color="#0d0d0d"/>
+    </linearGradient>
+    <linearGradient id="hatGray" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9c9c9c"/>
+      <stop offset="1" stop-color="#6c6c6c"/>
+    </linearGradient>
+
+    <!-- left half of hat is gray, right half black -->
+    <clipPath id="hatLeft">
+      <path d="M0,250 L655,250 L662,400 L700,470 L795,540 L795,700 L0,700 Z"/>
+    </clipPath>
+
+    <!-- shapes reused for fill + outline -->
+    <path id="crown" d="M455,525 C458,450 490,360 528,318 L640,352 C672,335 710,312 738,312 C775,330 792,420 790,525 Z"/>
+    <path id="brim" d="M285,525 C400,470 600,455 770,480 C870,495 940,510 975,525 C900,542 840,546 790,536 C700,582 560,612 470,592 C400,578 330,552 285,525 Z"/>
+  </defs>
+
+  <!-- red sun -->
+  <circle cx="625" cy="550" r="325" fill="url(#sun)"/>
+
+  <!-- coat + face (black) -->
+  <path fill="#000" d="M455,560 L790,560 L800,640 L855,765 L1020,855 L880,935
+                       C820,1000 740,1040 640,1048 C520,1052 410,1022 330,990
+                       L140,895 L365,780 L290,690 L440,640 Z"/>
+
+  <!-- left lapel (gray, fades to black) -->
+  <path fill="url(#lapel)"
+        d="M290,690 L440,640 L470,790 L615,895 L580,1035 L330,990 L140,895 L365,780 Z"/>
+
+  <!-- eyes -->
+  <g fill="#fff">
+    <path d="M503,619 C530,622 580,635 598,648 C575,661 540,659 520,646 C510,637 505,629 503,619 Z"/>
+    <path d="M752,619 C725,622 675,634 655,649 C678,662 715,660 735,647 C746,638 751,629 752,619 Z"/>
+  </g>
+
+  <!-- hat -->
+  <g stroke-linejoin="round">
+    <use href="#brim" fill="#000"/>
+    <use href="#crown" fill="#000"/>
+    <g clip-path="url(#hatLeft)">
+      <use href="#brim" fill="url(#hatGray)"/>
+      <use href="#crown" fill="url(#hatGray)"/>
+    </g>
+    <!-- jagged black teeth cutting into the gray crown -->
+    <path fill="#000" d="M640,440 L575,455 L612,463 L566,474 L610,482 L580,492 L660,494 Z"/>
+    <use href="#brim" fill="none" stroke="#000" stroke-width="10"/>
+    <path d="M455,525 C458,450 490,360 528,318 L640,352 C672,335 710,312 738,312 C775,330 792,420 790,525" fill="none" stroke="#000" stroke-width="10"/>
+  </g>
+</svg>
+
