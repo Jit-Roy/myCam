@@ -189,9 +189,6 @@ class CameraCloak:
     def restore_default() -> bool:
         """Restores default 'Decoy Virtual Camera' identity in HKCU."""
         return CameraCloak.set_name("Decoy Virtual Camera")
-        except Exception as e:
-            print(f"[CameraCloak] Error restoring default name: {e}")
-            return False
 
     @classmethod
     def detect_hardware_cameras(cls, force_refresh: bool = False) -> List[str]:
