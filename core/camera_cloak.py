@@ -141,13 +141,12 @@ class CameraCloak:
                 winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_32)
                 winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
 
-            # 2. Set FriendlyName, CLSID, DevicePath, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
-            # Registering a realistic DevicePath makes the device behave as a genuine hardware camera in Chromium
+            # 2. Set FriendlyName, CLSID, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
+            # Standard DirectShow software filters omit DevicePath so Chromium cleanly binds via COM IBaseFilter
             prefixes = [
                 r"Software\Classes\CLSID",
                 r"Software\Classes\Wow6432Node\CLSID",
             ]
-            static_device_path = r"\\?\root#media#0001#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\global"
 
             for prefix in prefixes:
                 p_inst = rf"{prefix}\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
@@ -155,7 +154,10 @@ class CameraCloak:
                     winreg.SetValueEx(k1, "FriendlyName", 0, winreg.REG_SZ, clean_name)
                     winreg.SetValueEx(k1, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
                     winreg.SetValueEx(k1, "FilterData", 0, winreg.REG_BINARY, filter_data)
-                    winreg.SetValueEx(k1, "DevicePath", 0, winreg.REG_SZ, static_device_path)
+                    try:
+                        winreg.DeleteValue(k1, "DevicePath")
+                    except OSError:
+                        pass
 
             # 3. Attempt to update HKLM (64-bit and 32-bit) if running with admin rights
             for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
@@ -171,7 +173,10 @@ class CameraCloak:
                         winreg.SetValueEx(k_hklm_inst, "FriendlyName", 0, winreg.REG_SZ, clean_name)
                         winreg.SetValueEx(k_hklm_inst, "CLSID", 0, winreg.REG_SZ, CLSID_OBS_VIRTUAL_CAM)
                         winreg.SetValueEx(k_hklm_inst, "FilterData", 0, winreg.REG_BINARY, filter_data)
-                        winreg.SetValueEx(k_hklm_inst, "DevicePath", 0, winreg.REG_SZ, static_device_path)
+                        try:
+                            winreg.DeleteValue(k_hklm_inst, "DevicePath")
+                        except OSError:
+                            pass
                 except Exception:
                     pass
 
