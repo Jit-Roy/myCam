@@ -23,6 +23,7 @@ Protocol Details:
 """
 
 import os
+import sys
 import time
 import ctypes
 from ctypes import wintypes

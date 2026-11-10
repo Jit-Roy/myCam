@@ -187,29 +187,8 @@ class CameraCloak:
 
     @staticmethod
     def restore_default() -> bool:
-        """Removes HKCU overrides to restore default 'Decoy Virtual Camera'."""
-        try:
-            prefixes = [
-                r"Software\Classes\CLSID",
-                r"Software\Classes\Wow6432Node\CLSID",
-            ]
-            for prefix in prefixes:
-                for sub in [
-                    rf"{prefix}\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32",
-                    rf"{prefix}\{CLSID_OBS_VIRTUAL_CAM}",
-                    rf"{prefix}\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}",
-                ]:
-                    try:
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        pass
-
-            CameraCloak.notify_system_device_change()
-            release_stale_camera_locks()
-            print("[CameraCloak] Restored default Decoy Virtual Camera registration.")
-            return True
+        """Restores default 'Decoy Virtual Camera' identity in HKCU."""
+        return CameraCloak.set_name("Decoy Virtual Camera")
         except Exception as e:
             print(f"[CameraCloak] Error restoring default name: {e}")
             return False
