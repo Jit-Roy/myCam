@@ -33,6 +33,8 @@ _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _LOCAL_DRIVER_64 = os.path.join(_BASE_DIR, "assets", "driver", "obs-virtualcam-module64.dll")
 _LOCAL_DRIVER_32 = os.path.join(_BASE_DIR, "assets", "driver", "obs-virtualcam-module32.dll")
 
+from core.virtualcam_ipc import release_stale_camera_locks
+
 CLSID_VIDEO_DEVICE_CATEGORY = "{860BB310-5D01-11d0-BD3B-00A0C911CE86}"
 CLSID_OBS_VIRTUAL_CAM = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 
@@ -174,6 +176,9 @@ class CameraCloak:
             # 4. Broadcast Windows device change event
             CameraCloak.notify_system_device_change()
 
+            # 5. Flush any orphaned browser capture utility locks so Chrome immediately sees new name
+            release_stale_camera_locks()
+
             print(f"[CameraCloak] Virtual camera registered and cloaked as: '{clean_name}'")
             return True
         except Exception as e:
@@ -202,6 +207,7 @@ class CameraCloak:
                         pass
 
             CameraCloak.notify_system_device_change()
+            release_stale_camera_locks()
             print("[CameraCloak] Restored default Decoy Virtual Camera registration.")
             return True
         except Exception as e:

@@ -84,6 +84,33 @@ kernel32.VirtualQuery.restype = ctypes.c_size_t
 MAX_MAPPING_CAPACITY = 32 * 1024 * 1024
 
 
+def release_stale_camera_locks():
+    """
+    Terminates any hung Chromium/Edge VideoCaptureService utility processes locking the DirectShow filter.
+    Chromium's browser process automatically respawns VideoCaptureService cleanly on the next request.
+    This frees exclusive DirectShow camera locks and resolves WebRTC 'NotReadableError' instantly.
+    """
+    try:
+        import subprocess
+        cmd = (
+            "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+            "Where-Object { $_.CommandLine -like '*VideoCaptureService*' } | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        startupinfo = subprocess.STARTUPINFO()
+        startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startupinfo.wShowWindow = subprocess.SW_HIDE
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd],
+            capture_output=True,
+            timeout=3,
+            startupinfo=startupinfo,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except Exception as e:
+        print(f"[VirtualCam] Lock release note: {e}")
+
+
 def sync_vcam_config(width: int, height: int, fps: int = 30):
     """
     Sync format config file %APPDATA%\\obs-virtualcam.txt used by
@@ -211,6 +238,8 @@ class DecoyVirtualCamWriter:
             )
             ERROR_ALREADY_EXISTS = 183
             if ctypes.GetLastError() == ERROR_ALREADY_EXISTS and h_map:
+                # Terminate any hung browser video capture worker processes locking stale handles
+                release_stale_camera_locks()
                 # Existing mapping was held open by a reader or stale process.
                 # Verify whether the existing mapping is large enough for the current resolution.
                 p_temp = kernel32.MapViewOfFile(h_map, FILE_MAP_ALL_ACCESS, 0, 0, 0)
@@ -269,10 +298,7 @@ class DecoyVirtualCamWriter:
                 self.h_map = None
                 return False
 
-            # Zero initialize mapping header and active frame buffers
-            ctypes.memset(self.p_buf, 0, self.total_size)
-
-            # Prepare pre-encoded placeholder NV12 frame
+            # Prepare pre-encoded placeholder NV12 frame BEFORE modifying shared memory
             self._prepare_placeholder()
 
             # Initialize all 3 triple buffers with placeholder NV12 and valid timestamps
@@ -283,21 +309,23 @@ class DecoyVirtualCamWriter:
                 dest = self.p_buf + off + 0x20
                 ctypes.memmove(dest, self.placeholder_nv12, len(self.placeholder_nv12))
 
-            # Write header directly in SHARED_QUEUE_STATE_READY so DirectShow is immediately openable
+            # Atomically construct and write valid header so reader threads NEVER see zero width/height
+            header_data = (ctypes.c_uint32 * 12)(
+                1,                                       # 0x00: write_counter
+                1,                                       # 0x04: read_counter
+                2,                                       # 0x08: state (SHARED_QUEUE_STATE_READY)
+                self.offset0,                            # 0x0c: offset0
+                self.offset1,                            # 0x10: offset1
+                self.offset2,                            # 0x14: offset2
+                0,                                       # 0x18: type = SHARED_QUEUE_TYPE_VIDEO
+                self.width,                              # 0x1c: width
+                self.height,                             # 0x20: height
+                0,                                       # 0x24: reserved
+                self.interval & 0xFFFFFFFF,              # 0x28: interval low
+                (self.interval >> 32) & 0xFFFFFFFF,      # 0x2c: interval high
+            )
             self.write_counter = 1
-            header = (ctypes.c_uint32 * (self.total_size // 4)).from_address(self.p_buf)
-            header[0] = self.write_counter  # write_counter
-            header[1] = self.write_counter  # read_counter
-            header[2] = 2  # state: 2 = active/ready (SHARED_QUEUE_STATE_READY)
-            header[3] = self.offset0
-            header[4] = self.offset1
-            header[5] = self.offset2
-            header[6] = 0  # type = SHARED_QUEUE_TYPE_VIDEO
-            header[7] = self.width  # width at 0x1c
-            header[8] = self.height  # height at 0x20
-            header[9] = 0
-            header[10] = self.interval & 0xFFFFFFFF  # interval low at 0x28
-            header[11] = (self.interval >> 32) & 0xFFFFFFFF  # interval high at 0x2c
+            ctypes.memmove(self.p_buf, header_data, ctypes.sizeof(header_data))
             kernel32.FlushViewOfFile(self.p_buf, 0x30)
 
             self.is_active = True
