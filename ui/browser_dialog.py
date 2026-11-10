@@ -140,10 +140,53 @@ if sys.platform == "win32":
 
 HAS_WEBVIEW2 = False
 try:
+    import qtwebview2
+    import qtwebview2.utils
+    import qtwebview2._dotnet_bridge as dotnet
+
+    def _fixed_get_absolute_path(filename: str):
+        # In PyInstaller frozen bundle, check both _MEIPASS and _MEIPASS/qtwebview2
+        if getattr(sys, "frozen", False):
+            base_path = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+            p1 = os.path.join(base_path, "qtwebview2", filename)
+            if os.path.exists(p1) or os.path.exists(p1 + ".dll"):
+                return p1
+            p2 = os.path.join(base_path, filename)
+            if os.path.exists(p2) or os.path.exists(p2 + ".dll"):
+                return p2
+        pkg_dir = os.path.dirname(os.path.abspath(qtwebview2.__file__))
+        p = os.path.join(pkg_dir, filename)
+        if os.path.exists(p) or os.path.exists(p + ".dll"):
+            return p
+        return os.path.join(pkg_dir, filename)
+
+    dotnet.get_absolute_path = _fixed_get_absolute_path
+    qtwebview2.utils.get_absolute_path = _fixed_get_absolute_path
+
+    # Ensure WebView2Loader.dll search path is registered on Windows
+    if sys.platform == "win32":
+        base_dir = (
+            getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+            if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(qtwebview2.__file__))
+        )
+        for loader_rel in [
+            os.path.join("qtwebview2", "lib", "runtimes", "win-x64", "native"),
+            os.path.join("lib", "runtimes", "win-x64", "native"),
+        ]:
+            loader_path = os.path.join(base_dir, loader_rel)
+            if os.path.exists(loader_path):
+                try:
+                    os.add_dll_directory(loader_path)
+                except Exception:
+                    pass
+                os.environ["PATH"] = loader_path + os.pathsep + os.environ.get("PATH", "")
+                break
+
     from qtwebview2 import QtWebView2Widget
-    from qtwebview2 import _dotnet_bridge as dotnet
     HAS_WEBVIEW2 = True
-except Exception:
+except Exception as e:
+    print(f"[BrowserInteractDialog] Note on WebView2 import: {e}")
     HAS_WEBVIEW2 = False
 
 DEFAULT_CSS = (

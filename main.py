@@ -19,6 +19,20 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
     "--autoplay-policy=no-user-gesture-required"
 )
 
+# In PyInstaller frozen bundle, point QtWebEngine directly to QtWebEngineProcess.exe
+if getattr(sys, "frozen", False):
+    _base = os.path.dirname(sys.executable)
+    _internal = getattr(sys, "_MEIPASS", _base)
+    for _candidate in [
+        os.path.join(_internal, "PySide6", "QtWebEngineProcess.exe"),
+        os.path.join(_base, "PySide6", "QtWebEngineProcess.exe"),
+        os.path.join(_base, "QtWebEngineProcess.exe"),
+        os.path.join(_internal, "QtWebEngineProcess.exe"),
+    ]:
+        if os.path.exists(_candidate):
+            os.environ["QTWEBENGINEPROCESS_PATH"] = _candidate
+            break
+
 from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtCore import Qt
