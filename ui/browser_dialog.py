@@ -1,6 +1,6 @@
 """
 Browser Source Properties & Live Interaction Windows
-Engineered for Decoy Virtual Camera Studio.
+Engineered for PyCam Virtual Camera Studio.
 Mirrors OBS Studio's browser source architecture:
 - Dedicated Chromium WebEngine embedding
 - Alpha-channel transparency support
@@ -717,10 +717,10 @@ class BrowserInteractDialog(QDialog):
         escaped_css = json.dumps(cleaned_css)
         js = f"""
         (function() {{
-            var style = document.getElementById('decoy-custom-css');
+            var style = document.getElementById('pycam-custom-css');
             if (!style) {{
                 style = document.createElement('style');
-                style.id = 'decoy-custom-css';
+                style.id = 'pycam-custom-css';
                 (document.head || document.documentElement).appendChild(style);
             }}
             style.textContent = {escaped_css};

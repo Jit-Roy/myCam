@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
-from core.virtualcam_ipc import DecoyVirtualCamWriter, sync_vcam_config
+from core.virtualcam_ipc import PyCamWriter, sync_vcam_config
 from core.media_item import MediaItem
 from core.scene_model import Scene, SceneManager
 from core.media_source import MediaSource
@@ -232,11 +232,11 @@ class ClickableSlider(QSlider):
 
 
 class MainWindow(QMainWindow):
-    """Main Studio Window with Decoy dark monochrome architecture."""
+    """Main Studio Window with PyCam dark monochrome architecture."""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Decoy - Virtual Camera Studio")
+        self.setWindowTitle("PyCam - Virtual Camera Studio")
         self.setMinimumSize(960, 620)
         self.resize(self.minimumWidth(), self.minimumHeight())
         self._has_initially_centered = False
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
         self.is_vcam_running = False
         self.is_all_playing = True
         self.is_slider_dragging = False
-        self.vcam_writer: Optional[DecoyVirtualCamWriter] = None
+        self.vcam_writer: Optional[PyCamWriter] = None
 
         # Scene Manager
         self.scene_manager = SceneManager(self)
@@ -296,13 +296,13 @@ class MainWindow(QMainWindow):
 
     def _init_standby_vcam(self):
         """Initializes and pre-warms the virtual camera in standby mode.
-        Continuously serves Decoy's custom placeholder so browsers (Chrome/Edge/WebRTC)
+        Continuously serves PyCam's custom placeholder so browsers (Chrome/Edge/WebRTC)
         detect the camera immediately without requiring a user toggle or refresh."""
         try:
             stream_w, stream_h = self._get_vcam_stream_resolution()
             if self.vcam_writer:
                 self.vcam_writer.stop()
-            self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
+            self.vcam_writer = PyCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
             self.vcam_writer.start()
         except Exception as e:
             print(f"[MainWindow] Standby VCam init note: {e}")
@@ -1606,7 +1606,7 @@ class MainWindow(QMainWindow):
         ):
             was_running = self.is_vcam_running
             self.vcam_writer.stop()
-            self.vcam_writer = DecoyVirtualCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
+            self.vcam_writer = PyCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
             self.vcam_writer.start()
             self.is_vcam_running = was_running
         self._schedule_cache_save()

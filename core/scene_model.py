@@ -1,7 +1,7 @@
 """
 Scene and SceneManager Models
 Manages multiple scenes, media layers, Z-order compositing, and scene switching.
-Engineered for Decoy Virtual Camera Studio.
+Engineered for PyCam Virtual Camera Studio.
 """
 
 from typing import List, Optional, Dict
@@ -16,7 +16,7 @@ except ImportError:
 
 
 class Scene(QObject):
-    """A Decoy Scene containing multiple media layers ordered by Z-Index."""
+    """A PyCam Scene containing multiple media layers ordered by Z-Index."""
 
     scene_changed = Signal()
 
@@ -111,7 +111,7 @@ class Scene(QObject):
 
         painter.end()
 
-        # Convert to BGR numpy array for DecoyVirtualCamWriter
+        # Convert to BGR numpy array for PyCamWriter
         converted = qimg.convertToFormat(QImage.Format.Format_BGR888)
         w, h = converted.width(), converted.height()
         bpl = converted.bytesPerLine()

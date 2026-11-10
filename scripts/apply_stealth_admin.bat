@@ -7,7 +7,7 @@ if %errorLevel% neq 0 (
 )
 
 set "ROOT_DIR=%~dp0.."
-set "DRIVER_64=%ROOT_DIR%\assets\driver\obs-virtualcam-module64.dll"
+set "DRIVER_64=%ROOT_DIR%\assets\driver\pycam-module64.dll"
 set "CAM_NAME=USB2.0 HD UVC WebCam"
 set "CLSID={A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 set "CAT_INSTANCE=SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\%CLSID%"

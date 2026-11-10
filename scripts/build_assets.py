@@ -39,18 +39,18 @@ sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256
 pil_img.save(ico_path, format="ICO", sizes=sizes)
 print(f"Generated multi-res app_icon.ico with sizes: {sizes}")
 
-# Recompile Decoy.exe if gcc/windres are available
+# Recompile PyCam.exe if gcc/windres are available
 rc_path = os.path.join(base_dir, "launcher.rc")
 res_path = os.path.join(base_dir, "launcher.res")
 c_path = os.path.join(base_dir, "launcher.c")
-exe_path = os.path.join(base_dir, "Decoy.exe")
+exe_path = os.path.join(base_dir, "PyCam.exe")
 
 try:
     cmd1 = ["windres", rc_path, "-O", "coff", "-o", res_path]
     subprocess.run(cmd1, cwd=base_dir, check=True)
     cmd2 = ["gcc", "-municode", "-mwindows", c_path, res_path, "-o", exe_path, "-s", "-O2"]
     subprocess.run(cmd2, cwd=base_dir, check=True)
-    print("Recompiled Decoy.exe successfully with new icon!")
+    print("Recompiled PyCam.exe successfully with new icon!")
 except Exception as e:
     print(f"Recompilation warning: {e}")
 

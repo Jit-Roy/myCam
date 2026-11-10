@@ -1,4 +1,4 @@
 """
-UI Module for Decoy Virtual Camera Studio
+UI Module for PyCam Virtual Camera Studio
 """
 

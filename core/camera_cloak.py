@@ -30,8 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LOCAL_DRIVER_64 = os.path.join(_BASE_DIR, "assets", "driver", "obs-virtualcam-module64.dll")
-_LOCAL_DRIVER_32 = os.path.join(_BASE_DIR, "assets", "driver", "obs-virtualcam-module32.dll")
+_LOCAL_DRIVER_64 = os.path.join(_BASE_DIR, "assets", "driver", "pycam-module64.dll")
+_LOCAL_DRIVER_32 = os.path.join(_BASE_DIR, "assets", "driver", "pycam-module32.dll")
 
 from core.virtualcam_ipc import release_stale_camera_locks
 
@@ -54,7 +54,7 @@ POPULAR_PRESETS = [
     "Logitech Webcam C930e",
     "FHD Camera",
     "USB Video Device",
-    "Decoy Virtual Camera",
+    "PyCam Virtual Camera",
 ]
 
 
@@ -89,14 +89,14 @@ class CameraCloak:
                 val, _ = winreg.QueryValueEx(k, "FriendlyName")
                 return val
         except Exception:
-            return "Decoy Virtual Camera"
+            return "PyCam Virtual Camera"
 
     @staticmethod
     def set_name(name: str) -> bool:
         r"""
         Sets a custom FriendlyName in HKCU\Software\Classes (both 64-bit and 32-bit Wow6432Node).
         Registers standalone DirectShow InprocServer32 pointing directly to our local bundled driver
-        and placeholder.png so no external OBS installation is required and the placeholder is always Decoy's.
+        and placeholder.png so no external OBS installation is required and the placeholder is always PyCam's.
         Broadcasts WM_DEVICECHANGE so browsers (Chrome, Edge) and meeting apps update live.
         """
         if not name or not name.strip():
@@ -196,8 +196,8 @@ class CameraCloak:
 
     @staticmethod
     def restore_default() -> bool:
-        """Restores default 'Decoy Virtual Camera' identity in HKCU."""
-        return CameraCloak.set_name("Decoy Virtual Camera")
+        """Restores default 'PyCam Virtual Camera' identity in HKCU."""
+        return CameraCloak.set_name("PyCam Virtual Camera")
 
     @classmethod
     def detect_hardware_cameras(cls, force_refresh: bool = False) -> List[str]:
@@ -228,7 +228,7 @@ class CameraCloak:
             if res.returncode == 0:
                 for line in res.stdout.strip().splitlines():
                     name = line.strip()
-                    if name and "decoy" not in name.lower() and "obs" not in name.lower() and name not in devices:
+                    if name and "pycam" not in name.lower()() and "obs" not in name.lower() and name not in devices:
                         devices.append(name)
         except Exception as e:
             print(f"[CameraCloak] Hardware scan note: {e}")
@@ -240,7 +240,7 @@ class CameraCloak:
     def sanitize_placeholder_image():
         """
         Ensures assets/driver/placeholder.png has even dimensions (and ideally 1920x1080 16:9).
-        The DirectShow obs-virtualcam driver requires even width and even height to convert to NV12.
+        The DirectShow pycam driver requires even width and even height to convert to NV12.
         An odd height (e.g. 941px) causes an out-of-bounds heap read and access violation crash in Chrome.
         """
         try:
@@ -263,14 +263,14 @@ class CameraCloak:
         Ensures the virtual camera is completely cloaked as a genuine hardware camera
         and points to our local bundled driver and placeholder without requiring any manual setup.
         Preserves the previously saved camera name so user customizations survive restarts.
-        Only resets to 'Decoy Virtual Camera' if the driver was never registered (bare OBS default).
+        Only resets to 'PyCam Virtual Camera' if the driver was never registered (bare OBS default).
         """
         CameraCloak.sanitize_placeholder_image()
         current = CameraCloak.get_current_name()
         # Only reset if the camera has never been configured (still shows the raw OBS default string)
         # Preserve any name the user previously set — do NOT override it on restart
         if not current or current.lower() == "obs virtual camera":
-            target_name = "Decoy Virtual Camera"
+            target_name = "PyCam Virtual Camera"
         else:
             target_name = current
         CameraCloak.set_name(target_name)
@@ -477,7 +477,7 @@ class CameraCloakDialog(QDialog):
         info_note = QLabel(
             "Instant Live Update: 'Apply Name' registers the identity directly into Windows and "
             "immediately broadcasts system notifications (WM_DEVICECHANGE). Browsers (Chrome, Edge) update live.\n\n"
-            "Note: Decoy Studio does NOT need to be restarted. If your browser website was already open, "
+            "Note: PyCam Studio does NOT need to be restarted. If your browser website was already open, "
             "simply refresh the webpage (F5) or re-select the camera in the website settings to bind to the new identity."
         )
         info_note.setObjectName("tipLabel")
@@ -490,8 +490,8 @@ class CameraCloakDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
-        self.restore_btn = QPushButton("Restore Decoy")
-        self.restore_btn.setToolTip("Restore default 'Decoy Virtual Camera' identity")
+        self.restore_btn = QPushButton("Restore PyCam")
+        self.restore_btn.setToolTip("Restore default 'PyCam Virtual Camera' identity")
         self.restore_btn.clicked.connect(self._on_restore_default)
         btn_row.addWidget(self.restore_btn)
 
@@ -570,7 +570,7 @@ class CameraCloakDialog(QDialog):
 
     def _on_restore_default(self):
         if CameraCloak.restore_default():
-            def_name = "Decoy Virtual Camera"
+            def_name = "PyCam Virtual Camera"
             self.status_badge.setText(def_name)
             self.name_edit.setText(def_name)
             self.name_applied.emit(def_name)

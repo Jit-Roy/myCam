@@ -1,8 +1,8 @@
 """
 Application Cache & State Persistence Manager
-Engineered for Decoy Virtual Camera Studio.
+Engineered for PyCam Virtual Camera Studio.
 Mirrors OBS Studio's state persistence architecture:
-- Dedicated AppData storage: %APPDATA%\\DecoyStudio\\app_state.json
+- Dedicated AppData storage: %APPDATA%\\PyCamStudio\\app_state.json
 - Atomic serialization with .tmp staging and .bak fallback
 - Multi-monitor screen intersection verification (EnsureWindowOnScreen)
 - Full restoration of:
@@ -30,17 +30,17 @@ from core.media_item import MediaItem
 
 
 def get_default_config_dir() -> str:
-    """Returns the platform-standard AppData directory for DecoyStudio."""
+    """Returns the platform-standard AppData directory for PyCamStudio."""
     appdata = os.environ.get("APPDATA")
     if not appdata:
         appdata = os.path.expanduser("~")
-    path = os.path.join(appdata, "DecoyStudio")
+    path = os.path.join(appdata, "PyCamStudio")
     os.makedirs(path, exist_ok=True)
     return path
 
 
 class AppCacheManager:
-    """Handles atomic serialization, validation, and restoration of Decoy Studio state."""
+    """Handles atomic serialization, validation, and restoration of PyCam Studio state."""
 
     VERSION = 1
 

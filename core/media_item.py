@@ -16,7 +16,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 
 class MediaItem(QObject):
-    """A single media layer in a Decoy Scene."""
+    """A single media layer in a PyCam Scene."""
 
     frame_updated = Signal()
 
@@ -352,10 +352,10 @@ class MediaItem(QObject):
             escaped_css = json.dumps(cleaned_css)
             js = f"""
             (function() {{
-                var style = document.getElementById('decoy-custom-css');
+                var style = document.getElementById('pycam-custom-css');
                 if (!style) {{
                     style = document.createElement('style');
-                    style.id = 'decoy-custom-css';
+                    style.id = 'pycam-custom-css';
                     (document.head || document.documentElement).appendChild(style);
                 }}
                 style.textContent = {escaped_css};

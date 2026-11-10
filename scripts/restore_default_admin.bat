@@ -6,7 +6,7 @@ if %errorLevel% neq 0 (
     exit /b
 )
 
-set "CAM_NAME=Decoy Virtual Camera"
+set "CAM_NAME=PyCam Virtual Camera"
 set "CLSID={A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 set "CAT_INSTANCE=SOFTWARE\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\%CLSID%"
 set "CAT_INSTANCE_32=SOFTWARE\WOW6432Node\Classes\CLSID\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\Instance\%CLSID%"
@@ -19,6 +19,6 @@ reg add "HKLM\%CAT_INSTANCE_32%" /v "FriendlyName" /t REG_SZ /d "%CAM_NAME%" /f 
 reg delete "HKLM\%CAT_INSTANCE_32%" /v "DevicePath" /f >nul 2>&1
 reg add "HKLM\SOFTWARE\WOW6432Node\Classes\CLSID\%CLSID%" /ve /t REG_SZ /d "%CAM_NAME%" /f >nul
 
-echo [SUCCESS] Restored default Decoy Virtual Camera settings in HKEY_LOCAL_MACHINE.
+echo [SUCCESS] Restored default PyCam Virtual Camera settings in HKEY_LOCAL_MACHINE.
 pause
 

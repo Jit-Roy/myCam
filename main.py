@@ -1,5 +1,5 @@
 """
-Main Entry Point for Decoy Virtual Camera Studio
+Main Entry Point for PyCam Virtual Camera Studio
 Run this script using python main.py or run.bat
 """
 
@@ -28,9 +28,9 @@ from core.camera_cloak import CameraCloak
 
 def main():
     try:
-        # Inform Windows Shell of explicit AppUserModelID so taskbar binds Decoy icon
+        # Inform Windows Shell of explicit AppUserModelID so taskbar binds PyCam icon
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DecoyStudio.Decoy.1.0")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PyCamStudio.PyCam.1.0")
         except Exception:
             pass
 
@@ -43,8 +43,8 @@ def main():
         )
 
         app = QApplication(sys.argv)
-        app.setApplicationName("Decoy")
-        app.setOrganizationName("DecoyStudio")
+        app.setApplicationName("PyCam")
+        app.setOrganizationName("PyCamStudio")
         app.setFont(QFont("Times New Roman", 10))
 
         # Set application icon

@@ -1,5 +1,5 @@
 """
-Decoy Virtual Camera Shared Memory IPC
+PyCam Virtual Camera Shared Memory IPC
 DirectShow kernel-level frame streaming pipeline.
 
 Protocol Details:
@@ -128,7 +128,7 @@ def release_stale_camera_locks():
 def sync_vcam_config(width: int, height: int, fps: int = 30):
     """
     Sync format config file %APPDATA%\\obs-virtualcam.txt used by
-    obs-virtualcam-module64.dll to discover pin resolution and interval.
+    pycam-module64.dll to discover pin resolution and interval.
     Format contract reversed from FUN_180002610: "%ux%ux%llu\\n".
     """
     try:
@@ -187,8 +187,8 @@ def bgr_to_nv12(bgr: np.ndarray) -> bytes:
     return np.vstack((y, uv)).tobytes()
 
 
-class DecoyVirtualCamWriter:
-    """Writer for Decoy Virtual Camera shared memory interface."""
+class PyCamWriter:
+    """Writer for PyCam Virtual Camera shared memory interface."""
 
     def __init__(self, width: int = 1280, height: int = 720, fps: int = 30):
         self.width = (width // 2) * 2
@@ -430,5 +430,5 @@ class DecoyVirtualCamWriter:
 
 
 # Backward compatibility alias
-OBSVirtualCamWriter = DecoyVirtualCamWriter
+OBSVirtualCamWriter = PyCamWriter
 

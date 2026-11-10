@@ -1,4 +1,4 @@
 """
-Core Module for Decoy Virtual Camera Studio
+Core Module for PyCam Virtual Camera Studio
 """
 
