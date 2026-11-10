@@ -2,7 +2,7 @@
 Application Cache & State Persistence Manager
 Engineered for PyCam Virtual Camera Studio.
 Mirrors OBS Studio's state persistence architecture:
-- Dedicated AppData storage: %APPDATA%\\PyCamStudio\\app_state.json
+- Dedicated Local AppData storage: %LOCALAPPDATA%\\PyCamStudio\\app_state.json
 - Atomic serialization with .tmp staging and .bak fallback
 - Multi-monitor screen intersection verification (EnsureWindowOnScreen)
 - Full restoration of:
@@ -30,13 +30,36 @@ from core.media_item import MediaItem
 
 
 def get_default_config_dir() -> str:
-    """Returns the platform-standard AppData directory for PyCamStudio."""
-    appdata = os.environ.get("APPDATA")
-    if not appdata:
-        appdata = os.path.expanduser("~")
-    path = os.path.join(appdata, "PyCamStudio")
-    os.makedirs(path, exist_ok=True)
-    return path
+    """
+    Returns the Local AppData directory for PyCamStudio (%LOCALAPPDATA%\\PyCamStudio).
+    Automatically migrates legacy cache from Roaming or DecoyStudio if found.
+    """
+    local_appdata = os.environ.get("LOCALAPPDATA")
+    if not local_appdata:
+        local_appdata = os.environ.get("APPDATA")
+    if not local_appdata:
+        local_appdata = os.path.expanduser("~")
+    target_dir = os.path.join(local_appdata, "PyCamStudio")
+    os.makedirs(target_dir, exist_ok=True)
+
+    # Automatic migration from legacy cache paths
+    roaming = os.environ.get("APPDATA", "")
+    legacy_dirs = [
+        os.path.join(roaming, "PyCamStudio") if roaming else "",
+        os.path.join(roaming, "DecoyStudio") if roaming else "",
+        os.path.join(local_appdata, "DecoyStudio"),
+    ]
+    for leg in legacy_dirs:
+        if leg and os.path.exists(leg):
+            for fname in ("app_state.json", "app_state.json.bak"):
+                src = os.path.join(leg, fname)
+                dst = os.path.join(target_dir, fname)
+                if os.path.exists(src) and not os.path.exists(dst):
+                    try:
+                        shutil.copy2(src, dst)
+                    except Exception:
+                        pass
+    return target_dir
 
 
 class AppCacheManager:

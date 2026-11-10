@@ -5,8 +5,9 @@ No colors, no bluish/purple tint, no harsh white outlines.
 """
 
 import os
+from core import get_base_dir
 
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_BASE_DIR = get_base_dir()
 _CHECK_SVG = os.path.join(_BASE_DIR, "assets", "icons", "check.svg").replace("\\", "/")
 _CHEVRON_DOWN_SVG = os.path.join(_BASE_DIR, "assets", "icons", "chevron-dropdown.svg").replace("\\", "/")
 _CHEVRON_DOWN_HOVER_SVG = os.path.join(_BASE_DIR, "assets", "icons", "chevron-dropdown-hover.svg").replace("\\", "/")

@@ -12,6 +12,7 @@ import sys
 import winreg
 import subprocess
 import ctypes
+import shutil
 from typing import List, Optional
 
 from PySide6.QtCore import Qt, Signal
@@ -29,11 +30,65 @@ from PySide6.QtWidgets import (
     QMessageBox,
 )
 
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LOCAL_DRIVER_64 = os.path.join(_BASE_DIR, "assets", "driver", "pycam-module64.dll")
-_LOCAL_DRIVER_32 = os.path.join(_BASE_DIR, "assets", "driver", "pycam-module32.dll")
-
+from core import get_base_dir
 from core.virtualcam_ipc import release_stale_camera_locks
+
+_BASE_DIR = get_base_dir()
+
+
+def get_driver_path(is_64bit: bool = True) -> str:
+    """
+    Returns the absolute path to the virtual camera DirectShow DLL driver.
+    Ensures a permanent copy in %LOCALAPPDATA%\\PyCamStudio\\driver\\
+    so Windows DirectShow / Chromium can always load it reliably across app restarts.
+    """
+    dll_name = "pycam-module64.dll" if is_64bit else "pycam-module32.dll"
+    base_dir = get_base_dir()
+    bundled_path = os.path.join(base_dir, "assets", "driver", dll_name)
+
+    local_appdata = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.expanduser("~")
+    permanent_dir = os.path.join(local_appdata, "PyCamStudio", "driver")
+    permanent_path = os.path.join(permanent_dir, dll_name)
+
+    if os.path.exists(bundled_path):
+        try:
+            os.makedirs(permanent_dir, exist_ok=True)
+            if not os.path.exists(permanent_path) or os.path.getsize(permanent_path) != os.path.getsize(bundled_path):
+                shutil.copy2(bundled_path, permanent_path)
+            return permanent_path
+        except Exception:
+            return bundled_path
+
+    if os.path.exists(permanent_path):
+        return permanent_path
+    return bundled_path
+
+
+def get_placeholder_path() -> str:
+    """Returns the absolute path to placeholder.png, synced to %LOCALAPPDATA%\\PyCamStudio\\driver\\."""
+    base_dir = get_base_dir()
+    bundled_path = os.path.join(base_dir, "assets", "driver", "placeholder.png")
+
+    local_appdata = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.expanduser("~")
+    permanent_dir = os.path.join(local_appdata, "PyCamStudio", "driver")
+    permanent_path = os.path.join(permanent_dir, "placeholder.png")
+
+    if os.path.exists(bundled_path):
+        try:
+            os.makedirs(permanent_dir, exist_ok=True)
+            if not os.path.exists(permanent_path) or os.path.getsize(permanent_path) != os.path.getsize(bundled_path):
+                shutil.copy2(bundled_path, permanent_path)
+            return permanent_path
+        except Exception:
+            return bundled_path
+
+    if os.path.exists(permanent_path):
+        return permanent_path
+    return bundled_path
+
+
+_LOCAL_DRIVER_64 = get_driver_path(True)
+_LOCAL_DRIVER_32 = get_driver_path(False)
 
 CLSID_VIDEO_DEVICE_CATEGORY = "{860BB310-5D01-11d0-BD3B-00A0C911CE86}"
 CLSID_OBS_VIRTUAL_CAM = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
@@ -103,6 +158,8 @@ class CameraCloak:
             return False
 
         clean_name = name.strip()
+        driver_64 = get_driver_path(True)
+        driver_32 = get_driver_path(False)
 
         # Check if already registered with this exact name and driver path to avoid redundant registry I/O & OS broadcast
         is_already_registered = False
@@ -111,7 +168,7 @@ class CameraCloak:
                 winreg.HKEY_CURRENT_USER, rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
             ) as k_driver:
                 val, _ = winreg.QueryValueEx(k_driver, None)
-                if val and os.path.normpath(val) == os.path.normpath(_LOCAL_DRIVER_64):
+                if val and os.path.normpath(val) == os.path.normpath(driver_64):
                     if clean_name == CameraCloak.get_current_name():
                         is_already_registered = True
         except Exception:
@@ -135,12 +192,12 @@ class CameraCloak:
             # pointing directly to our local bundled driver and placeholder.png
             p64_clsid = rf"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, p64_clsid) as k:
-                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_64)
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, driver_64)
                 winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
 
             p32_clsid = rf"Software\Classes\Wow6432Node\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, p32_clsid) as k:
-                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, _LOCAL_DRIVER_32)
+                winreg.SetValueEx(k, None, 0, winreg.REG_SZ, driver_32)
                 winreg.SetValueEx(k, "ThreadingModel", 0, winreg.REG_SZ, "Both")
 
             # 2. Set FriendlyName, CLSID, and FilterData in DirectShow Instance category in HKCU (64-bit and 32-bit)
@@ -244,7 +301,7 @@ class CameraCloak:
         An odd height (e.g. 941px) causes an out-of-bounds heap read and access violation crash in Chrome.
         """
         try:
-            placeholder_path = os.path.join(_BASE_DIR, "assets", "driver", "placeholder.png")
+            placeholder_path = get_placeholder_path()
             if os.path.exists(placeholder_path):
                 from PIL import Image
                 with Image.open(placeholder_path) as img:

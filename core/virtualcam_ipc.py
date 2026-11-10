@@ -216,14 +216,19 @@ class PyCamWriter:
     def _prepare_placeholder(self):
         """Loads assets/driver/placeholder.png and pre-encodes it into NV12 matching self.width x self.height."""
         try:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            p_path = os.path.join(base_dir, "assets", "driver", "placeholder.png")
-            if os.path.exists(p_path):
-                img = cv2.imread(p_path)
-                if img is not None:
-                    fitted = fit_image_to_canvas(img, self.width, self.height)
-                    self.placeholder_nv12 = bgr_to_nv12(fitted)
-                    return
+            from core import get_base_dir
+            base_dir = get_base_dir()
+            candidate_paths = [
+                os.path.join(base_dir, "assets", "driver", "placeholder.png"),
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "PyCamStudio", "driver", "placeholder.png"),
+            ]
+            for p_path in candidate_paths:
+                if p_path and os.path.exists(p_path):
+                    img = cv2.imread(p_path)
+                    if img is not None:
+                        fitted = fit_image_to_canvas(img, self.width, self.height)
+                        self.placeholder_nv12 = bgr_to_nv12(fitted)
+                        return
         except Exception as e:
             print(f"[VirtualCam] Note loading placeholder image: {e}")
 

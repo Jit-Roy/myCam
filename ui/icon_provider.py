@@ -9,7 +9,9 @@ from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from core import get_base_dir
+
+_BASE_DIR = get_base_dir()
 _ICONS_DIR = os.path.join(_BASE_DIR, "assets", "icons")
 
 _ICON_CACHE: Dict[str, QIcon] = {}

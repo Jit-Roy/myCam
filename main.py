@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtCore import Qt
 from ui.main_window import MainWindow
+from core import get_base_dir
 from core.camera_cloak import CameraCloak
 
 
@@ -48,7 +49,8 @@ def main():
         app.setFont(QFont("Times New Roman", 10))
 
         # Set application icon
-        icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icons", "app_icon.ico")
+        base_dir = get_base_dir()
+        icon_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
         if os.path.exists(icon_path):
             app.setWindowIcon(QIcon(icon_path))
 
@@ -60,7 +62,10 @@ def main():
     except Exception as e:
         import traceback
 
-        log_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "crash.log")
+        local_dir = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.expanduser("~")
+        log_dir = os.path.join(local_dir, "PyCamStudio")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, "crash.log")
         with open(log_path, "w") as f:
             traceback.print_exc(file=f)
 

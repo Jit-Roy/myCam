@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 
+from core import get_base_dir
 from core.virtualcam_ipc import PyCamWriter, sync_vcam_config
 from core.media_item import MediaItem
 from core.scene_model import Scene, SceneManager
@@ -250,7 +251,7 @@ class MainWindow(QMainWindow):
         self.setMouseTracking(True)
 
         # Set Window Icon
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_dir = get_base_dir()
         icon_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
@@ -1788,7 +1789,7 @@ class MainWindow(QMainWindow):
         if sys.platform != "win32":
             return
         try:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            base_dir = get_base_dir()
             ico_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
             if not os.path.exists(ico_path):
                 return
