@@ -118,6 +118,8 @@ class CameraCloak:
             pass
 
         if is_already_registered:
+            CameraCloak.notify_system_device_change()
+            release_stale_camera_locks()
             return True
 
         try:
