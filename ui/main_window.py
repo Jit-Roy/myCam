@@ -909,11 +909,10 @@ class MainWindow(QMainWindow):
 
     def _on_cloak_name_changed(self, new_name: str):
         self.cloak_btn.setText(f"  Identity: {new_name}")
-        # If virtual camera is currently streaming, re-cycle it so DirectShow filter re-binds cleanly
-        if self.is_vcam_running:
-            self._stop_vcam()
-            self._start_vcam()
-        self._schedule_cache_save()
+        # Camera name registration and VideoCaptureService invalidation are already handled
+        # by CameraCloak.set_name() - no need to stop/start the virtual camera stream here.
+        # Stopping the stream while Chrome is re-opening the camera causes a NotReadableError
+        # race where Chrome sees the camera disappear mid-reconnect.
         self._schedule_cache_save()
 
     # ---------------- Master Compositor Loop ----------------

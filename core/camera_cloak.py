@@ -118,8 +118,10 @@ class CameraCloak:
             pass
 
         if is_already_registered:
+            # Name and driver already match — no registry write needed.
+            # Only broadcast the device-change notification; do NOT kill VideoCaptureService
+            # here since the camera identity is unchanged and an active stream may be running.
             CameraCloak.notify_system_device_change()
-            release_stale_camera_locks()
             return True
 
         try:
@@ -260,11 +262,15 @@ class CameraCloak:
         Automatically executed at startup.
         Ensures the virtual camera is completely cloaked as a genuine hardware camera
         and points to our local bundled driver and placeholder without requiring any manual setup.
+        Preserves the previously saved camera name so user customizations survive restarts.
+        Only resets to 'Decoy Virtual Camera' if the driver was never registered (bare OBS default).
         """
         CameraCloak.sanitize_placeholder_image()
         current = CameraCloak.get_current_name()
-        if not current or "obs" in current.lower() or current == "USB2.0 HD UVC WebCam":
-            target_name = "HD Pro Webcam C920"
+        # Only reset if the camera has never been configured (still shows the raw OBS default string)
+        # Preserve any name the user previously set — do NOT override it on restart
+        if not current or current.lower() == "obs virtual camera":
+            target_name = "Decoy Virtual Camera"
         else:
             target_name = current
         CameraCloak.set_name(target_name)
