@@ -285,7 +285,7 @@ class CameraCloak:
             if res.returncode == 0:
                 for line in res.stdout.strip().splitlines():
                     name = line.strip()
-                    if name and "pycam" not in name.lower()() and "obs" not in name.lower() and name not in devices:
+                    if name and "pycam" not in name.lower() and "obs" not in name.lower() and name not in devices:
                         devices.append(name)
         except Exception as e:
             print(f"[CameraCloak] Hardware scan note: {e}")

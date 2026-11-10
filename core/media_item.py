@@ -72,6 +72,7 @@ class MediaItem(QObject):
         self.interact_dialog = None
         self.web_view = None
         self._last_browser_grab: float = 0.0
+        self._last_browser_seq: int = -1
 
         self._load_media(canvas_w, canvas_h)
 
@@ -390,26 +391,37 @@ class MediaItem(QObject):
 
         import time
         now = time.time()
-        # If webpage is currently loading, throttle frame grabs to avoid starving Chromium CPU/network
-        if getattr(self, "_is_browser_loading", False):
+        screencast_active = bool(
+            getattr(self.interact_dialog, "engine_type", "") == "webview2"
+            and getattr(self.interact_dialog, "_screencast_active", False)
+            and not getattr(self.interact_dialog, "_screencast_failed", False)
+        )
+        # If webpage is currently loading under fallback polling, throttle to avoid starving Chromium CPU/network
+        if not screencast_active and getattr(self, "_is_browser_loading", False):
             if now - self._last_browser_grab < 0.5:
                 return
-        elif self.interact_dialog and getattr(self.interact_dialog, "is_open", False):
-            # When user is actively interacting with the window, grab at ~12 FPS (80ms)
-            # to give Chromium maximum event loop headroom for butter-smooth scrolling and typing
+        elif not screencast_active and self.interact_dialog and getattr(self.interact_dialog, "is_open", False):
+            # Under fallback async capture in interact mode, leave UI event loop headroom
             if now - self._last_browser_grab < 0.08:
                 return
-        else:
-            # Standard canvas streaming at ~25 FPS
+        elif not screencast_active:
+            # Standard fallback capture throttle (~25 FPS)
             if now - self._last_browser_grab < 0.04:
+                return
+        else:
+            # With push-based CDP screencast, sync in-memory frames at ~30 FPS without blocking
+            if now - self._last_browser_grab < 0.028:
                 return
         self._last_browser_grab = now
 
         try:
             qimg = self.interact_dialog.request_frame_capture()
             if qimg and not qimg.isNull():
-                self.current_qimage = qimg
-                self.frame_updated.emit()
+                seq = getattr(self.interact_dialog, "_screencast_frame_seq", None)
+                if qimg is not self.current_qimage or seq != self._last_browser_seq:
+                    self.current_qimage = qimg
+                    self._last_browser_seq = seq
+                    self.frame_updated.emit()
             elif getattr(self.interact_dialog, "engine_type", "") != "webview2" and self.web_view:
                 pix = self.web_view.grab()
                 if not pix.isNull():

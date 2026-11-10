@@ -8,11 +8,22 @@ Mirrors OBS Studio's browser source architecture:
 - Pure black monochrome aesthetic (#000000)
 """
 
+import base64
+import json
 import os
 import sys
-# Ensure background and offscreen WebEngine views are never throttled by Chromium, and media autoplay works
+import time
+# Ensure background/offscreen Chromium and Edge WebView2 views are never throttled, and media autoplay works
 if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        "--disable-backgrounding-occluded-windows "
+        "--disable-renderer-backgrounding "
+        "--disable-background-timer-throttling "
+        "--disable-features=CalculateNativeWinOcclusion "
+        "--autoplay-policy=no-user-gesture-required"
+    )
+if "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" not in os.environ:
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
         "--disable-backgrounding-occluded-windows "
         "--disable-renderer-backgrounding "
         "--disable-background-timer-throttling "
@@ -545,9 +556,23 @@ class BrowserInteractDialog(QDialog):
         self.is_open = False
         self.engine_type = "webengine"
         self._webview2_ready = False
+        self._disposed = False
+        self._nav_completed = False
+        self._nav_done_at = 0.0
+        self._webview2_init_at = 0.0
         self._capture_in_flight = False
+        self._capture_started_at = 0.0
+        self._last_fallback_capture_at = 0.0
+        self._fallback_captured_for_nav = False
         self._capture_task = None
         self._capture_stream = None
+        self._screencast_active = False
+        self._screencast_failed = False
+        self._screencast_receiver = None
+        self._screencast_frame_seq = 0
+        self._last_screencast_at = 0.0
+        self._screencast_frame_since_nav = False
+        self._win32_styled = False
         self._latest_qimage: Optional[QImage] = None
         self.custom_css: str = ""
 
@@ -710,20 +735,99 @@ class BrowserInteractDialog(QDialog):
         self.show()
 
     def _on_webview2_initialized(self, success: bool, err: str):
+        if self._disposed:
+            return
         if not success:
             print(f"[BrowserInteractDialog] WebView2 init error: {err}")
+            self._webview2_ready = False
             return
         self._webview2_ready = True
+        self._webview2_init_at = time.monotonic()
         try:
             core = self.web_view._webview.CoreWebView2
             core.SourceChanged += self._on_webview2_source_changed
             core.DocumentTitleChanged += self._on_webview2_title_changed
+            core.NavigationStarting += self._on_webview2_navigation_starting
+            core.NavigationCompleted += self._on_webview2_navigation_completed
+            self._start_cdp_screencast(core)
             if self.custom_css:
                 self.inject_css(self.custom_css)
         except Exception as e:
             print(f"[BrowserInteractDialog] Error attaching WebView2 event listeners: {e}")
 
+    def _start_cdp_screencast(self, core):
+        """Starts Chromium DevTools Protocol PNG screencast for zero-stall streaming with alpha."""
+        try:
+            # Ensure WebView2 transparent canvas override persists across page navigations
+            core.CallDevToolsProtocolMethodAsync(
+                "Emulation.setDefaultBackgroundColorOverride",
+                json.dumps({"color": {"r": 0, "g": 0, "b": 0, "a": 0}}),
+            )
+            receiver = core.GetDevToolsProtocolEventReceiver("Page.screencastFrame")
+            receiver.DevToolsProtocolEventReceived += self._on_screencast_frame
+            self._screencast_receiver = receiver
+            core.CallDevToolsProtocolMethodAsync(
+                "Page.startScreencast",
+                json.dumps({
+                    "format": "png",
+                    "everyNthFrame": 1,
+                }),
+            )
+            self._screencast_active = True
+            self._screencast_failed = False
+        except Exception as e:
+            print(f"[BrowserInteractDialog] CDP screencast unavailable, using fallback capture: {e}")
+            self._screencast_active = False
+            self._screencast_failed = True
+
+    def _on_screencast_frame(self, sender, args):
+        if self._disposed or not self._webview2_ready:
+            return
+        sid = None
+        try:
+            data = json.loads(args.ParameterObjectAsJson)
+            sid = data.get("sessionId")
+            b64_data = data.get("data")
+            if b64_data:
+                raw = base64.b64decode(b64_data)
+                qimg = QImage.fromData(raw)
+                if not qimg.isNull():
+                    self._latest_qimage = qimg
+                    self._screencast_frame_seq += 1
+                    self._last_screencast_at = time.monotonic()
+                    self._screencast_frame_since_nav = True
+        except Exception:
+            pass
+        finally:
+            if sid is not None and not self._disposed:
+                try:
+                    webview = getattr(self.web_view, "_webview", None) if self.web_view else None
+                    if webview is not None and not webview.IsDisposed and webview.CoreWebView2 is not None:
+                        webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                            "Page.screencastFrameAck",
+                            json.dumps({"sessionId": sid}),
+                        )
+                except Exception:
+                    pass
+
+    def _on_webview2_navigation_starting(self, sender, args):
+        if self._disposed:
+            return
+        self._nav_completed = False
+        self._screencast_frame_since_nav = False
+        self._fallback_captured_for_nav = False
+
+    def _on_webview2_navigation_completed(self, sender, args):
+        if self._disposed:
+            return
+        self._nav_completed = True
+        self._nav_done_at = time.monotonic()
+        if self.custom_css:
+            self.inject_css(self.custom_css)
+
     def _on_webview2_source_changed(self, sender, args):
+        if self._disposed:
+            return
         try:
             uri_str = str(sender.Source)
             if uri_str and not self.addr_bar.hasFocus():
@@ -733,6 +837,8 @@ class BrowserInteractDialog(QDialog):
             pass
 
     def _on_webview2_title_changed(self, sender, args):
+        if self._disposed:
+            return
         try:
             t = str(sender.DocumentTitle)
             if t and hasattr(self, "title_lbl"):
@@ -743,7 +849,7 @@ class BrowserInteractDialog(QDialog):
     def inject_css(self, css: str):
         """Injects custom CSS (e.g. sleek dark scrollbars) into the web document."""
         self.custom_css = css
-        if not css or not self.web_view:
+        if self._disposed or not css or not self.web_view:
             return
 
         cleaned_css = (
@@ -756,7 +862,6 @@ class BrowserInteractDialog(QDialog):
         if not cleaned_css:
             return
 
-        import json
         escaped_css = json.dumps(cleaned_css)
         js = f"""
         (function() {{
@@ -774,47 +879,107 @@ class BrowserInteractDialog(QDialog):
         elif hasattr(self.web_view, "page"):
             self.web_view.page().runJavaScript(js)
 
-    def request_frame_capture(self) -> Optional[QImage]:
-        """Non-blocking frame capture directly from Chromium compositor."""
-        if self.engine_type != "webview2":
+    def _reset_capture_task(self):
+        self._capture_in_flight = False
+        self._capture_started_at = 0.0
+        self._capture_task = None
+        if self._capture_stream is not None:
             try:
-                pix = self.web_view.grab()
-                if not pix.isNull():
-                    return pix.toImage()
+                self._capture_stream.Dispose()
             except Exception:
                 pass
-            return None
+            self._capture_stream = None
 
-        if not self._webview2_ready or not self.web_view or not self.web_view._webview:
+    def request_frame_capture(self) -> Optional[QImage]:
+        """Non-blocking frame capture directly from Chromium compositor."""
+        if self._disposed:
             return self._latest_qimage
 
-        # Check if an asynchronous capture is already in-flight
+        if self.engine_type != "webview2":
+            try:
+                if self.web_view:
+                    pix = self.web_view.grab()
+                    if not pix.isNull():
+                        self._latest_qimage = pix.toImage()
+                        return self._latest_qimage
+            except Exception:
+                pass
+            return self._latest_qimage
+
+        if not self._webview2_ready or not self.web_view:
+            return self._latest_qimage
+
+        webview = getattr(self.web_view, "_webview", None)
+        if webview is None:
+            return self._latest_qimage
+        try:
+            if webview.IsDisposed:
+                return self._latest_qimage
+            core = webview.CoreWebView2
+        except Exception:
+            return self._latest_qimage
+        if core is None:
+            return self._latest_qimage
+
+        now = time.monotonic()
+
+        # Check if a fallback CapturePreviewAsync task is in-flight
         if self._capture_in_flight:
-            if self._capture_task and self._capture_task.IsCompleted:
+            task = self._capture_task
+            if task is not None and task.IsCompleted:
                 try:
-                    raw_bytes = bytes(self._capture_stream.ToArray())
-                    qimg = QImage.fromData(raw_bytes)
-                    if not qimg.isNull():
-                        self._latest_qimage = qimg
+                    is_ok = (not getattr(task, "IsFaulted", False)) and (not getattr(task, "IsCanceled", False))
+                    if is_ok and self._capture_stream is not None:
+                        raw_bytes = bytes(self._capture_stream.ToArray())
+                        if raw_bytes:
+                            qimg = QImage.fromData(raw_bytes)
+                            if not qimg.isNull():
+                                self._latest_qimage = qimg
+                                self._screencast_frame_seq += 1
+                                self._fallback_captured_for_nav = True
                 except Exception:
                     pass
                 finally:
-                    self._capture_in_flight = False
-                    self._capture_stream = None
-                    self._capture_task = None
-            return self._latest_qimage
+                    self._reset_capture_task()
+                return self._latest_qimage
 
-        # Launch new asynchronous capture
+            # Timeout guard: never let WaitingForActivation / DWM transition hangs lock capture
+            if (now - self._capture_started_at) >= 1.0:
+                self._reset_capture_task()
+            else:
+                return self._latest_qimage
+
+        # Primary path: CDP Page.startScreencast pushes frames in memory with zero blocking calls
+        if self._screencast_active and not self._screencast_failed:
+            if self._screencast_frame_since_nav or self._fallback_captured_for_nav:
+                return self._latest_qimage
+            if not self._nav_completed and (now - self._webview2_init_at) < 1.5:
+                return self._latest_qimage
+            if self._nav_completed and (now - self._nav_done_at) < 0.8:
+                return self._latest_qimage
+
+        # Fallback path: hardened CapturePreviewAsync after navigation/layout settles
+        if not self._nav_completed and (now - self._webview2_init_at) < 1.5:
+            return self._latest_qimage
+        if (now - self._last_fallback_capture_at) < (0.04 if self._screencast_failed else 0.25):
+            return self._latest_qimage
+        self._last_fallback_capture_at = now
+
         try:
             from qtwebview2 import _dotnet_bridge as dotnet
+            try:
+                dotnet.System_.Threading.SynchronizationContext.SetSynchronizationContext(None)
+            except Exception:
+                pass
             self._capture_stream = dotnet.System_.IO.MemoryStream()
             format_png = dotnet.Core.CoreWebView2CapturePreviewImageFormat.Png
-            self._capture_task = self.web_view._webview.CoreWebView2.CapturePreviewAsync(
+            self._capture_task = core.CapturePreviewAsync(
                 format_png, self._capture_stream
             )
+            self._capture_started_at = now
             self._capture_in_flight = True
         except Exception:
-            self._capture_in_flight = False
+            self._reset_capture_task()
 
         return self._latest_qimage
 
@@ -882,8 +1047,11 @@ class BrowserInteractDialog(QDialog):
             return
         try:
             hwnd = int(self.winId())
+            required_bits = (WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
             style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-            style |= (WS_THICKFRAME | WS_CAPTION | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
+            if self._win32_styled and (style & required_bits) == required_bits:
+                return
+            style |= required_bits
             user32.SetWindowLongW(hwnd, GWL_STYLE, style)
 
             margins = MARGINS(1, 1, 1, 1)
@@ -894,6 +1062,7 @@ class BrowserInteractDialog(QDialog):
             SWP_NOSIZE = 0x0001
             SWP_NOZORDER = 0x0004
             user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER)
+            self._win32_styled = True
         except Exception:
             pass
 
@@ -1232,10 +1401,32 @@ class BrowserInteractDialog(QDialog):
 
     def destroy_dialog(self):
         """Completely disposes browser resources on scene item removal."""
-        self.hide()
+        self._disposed = True
+        self._webview2_ready = False
+        self._screencast_active = False
+        self._reset_capture_task()
         if self.engine_type == "webview2" and self.web_view:
             try:
+                webview = getattr(self.web_view, "_webview", None)
+                if webview is not None and not webview.IsDisposed and webview.CoreWebView2 is not None:
+                    try:
+                        webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.stopScreencast", "{}")
+                    except Exception:
+                        pass
+                    if self._screencast_receiver is not None:
+                        try:
+                            self._screencast_receiver.DevToolsProtocolEventReceived -= self._on_screencast_frame
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            self._screencast_receiver = None
+        self.hide()
+        if self.web_view:
+            try:
                 self.web_view.close()
+                if self.engine_type != "webview2":
+                    self.web_view.deleteLater()
             except Exception:
                 pass
         self.deleteLater()

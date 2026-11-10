@@ -10,7 +10,7 @@ import ctypes
 # Ensure current directory is on PYTHONPATH
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# Prevent Chromium from throttling offscreen or background WebEngine views, and allow media autoplay
+# Prevent Chromium / Edge WebView2 from throttling offscreen or occluded views, and allow media autoplay
 os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
     "--disable-backgrounding-occluded-windows "
     "--disable-renderer-backgrounding "
@@ -18,6 +18,14 @@ os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
     "--disable-features=CalculateNativeWinOcclusion "
     "--autoplay-policy=no-user-gesture-required"
 )
+if "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" not in os.environ:
+    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+        "--disable-backgrounding-occluded-windows "
+        "--disable-renderer-backgrounding "
+        "--disable-background-timer-throttling "
+        "--disable-features=CalculateNativeWinOcclusion "
+        "--autoplay-policy=no-user-gesture-required"
+    )
 
 # In PyInstaller frozen bundle, point QtWebEngine directly to QtWebEngineProcess.exe
 if getattr(sys, "frozen", False):
