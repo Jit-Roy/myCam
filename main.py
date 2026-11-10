@@ -1,6 +1,6 @@
 """
 Main Entry Point for PyCam Virtual Camera Studio
-Run this script using python main.py or run.bat
+Run this script using python main.py
 """
 
 import sys
