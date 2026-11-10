@@ -279,6 +279,7 @@ class MainWindow(QMainWindow):
 
         # Master Compositor Timer (~30 FPS)
         self.master_timer = QTimer(self)
+        self.master_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.master_timer.setInterval(33)
         self.master_timer.timeout.connect(self._on_master_tick)
 
@@ -932,12 +933,11 @@ class MainWindow(QMainWindow):
                 if item.item_type == "browser" and item.visible:
                     item.update_browser_frame()
 
-        # Composite scene layers
-        qimg, bgr = scene.composite(self.target_res[0], self.target_res[1])
-
-        # Push to Virtual Camera writer (Live canvas when active, standby placeholder when idle)
+        # Composite full-res scene only when Live broadcasting; in standby/offline mode,
+        # preview canvas draws directly in paintEvent and VirtualCam uses cached NV12 placeholder
         if self.vcam_writer:
             if self.is_vcam_running:
+                _, bgr = scene.composite(self.target_res[0], self.target_res[1])
                 self.vcam_writer.write_frame(bgr)
             else:
                 self.vcam_writer.write_standby_frame()
@@ -971,13 +971,14 @@ class MainWindow(QMainWindow):
     def _update_media_bar(self):
         video_item = self._get_active_video_item()
         if video_item:
-            self.media_play_btn.setEnabled(True)
-            self.media_restart_btn.setEnabled(True)
-            self.media_back10_btn.setEnabled(True)
-            self.media_fwd10_btn.setEnabled(True)
-            self.seek_slider.setEnabled(True)
-            self.time_label.setEnabled(True)
-            self.loop_checkbox.setEnabled(True)
+            if not self.media_play_btn.isEnabled():
+                self.media_play_btn.setEnabled(True)
+                self.media_restart_btn.setEnabled(True)
+                self.media_back10_btn.setEnabled(True)
+                self.media_fwd10_btn.setEnabled(True)
+                self.seek_slider.setEnabled(True)
+                self.time_label.setEnabled(True)
+                self.loop_checkbox.setEnabled(True)
 
             dur_ms = video_item.get_duration_ms()
             cur_ms = video_item.get_time_ms()
@@ -986,18 +987,22 @@ class MainWindow(QMainWindow):
                 self.seek_slider.setRange(0, dur_ms)
 
             if not self.is_slider_dragging:
-                self.seek_slider.setValue(cur_ms)
-                self.time_label.setText(f"{self._format_time(cur_ms)} / {self._format_time(dur_ms)}")
+                if self.seek_slider.value() != cur_ms:
+                    self.seek_slider.setValue(cur_ms)
+                time_txt = f"{self._format_time(cur_ms)} / {self._format_time(dur_ms)}"
+                if self.time_label.text() != time_txt:
+                    self.time_label.setText(time_txt)
         else:
-            self.media_play_btn.setEnabled(False)
-            self.media_restart_btn.setEnabled(False)
-            self.media_back10_btn.setEnabled(False)
-            self.media_fwd10_btn.setEnabled(False)
-            self.seek_slider.setEnabled(False)
-            self.seek_slider.setValue(0)
-            self.time_label.setEnabled(False)
-            self.time_label.setText("00:00:00 / 00:00:00")
-            self.loop_checkbox.setEnabled(False)
+            if self.media_play_btn.isEnabled():
+                self.media_play_btn.setEnabled(False)
+                self.media_restart_btn.setEnabled(False)
+                self.media_back10_btn.setEnabled(False)
+                self.media_fwd10_btn.setEnabled(False)
+                self.seek_slider.setEnabled(False)
+                self.seek_slider.setValue(0)
+                self.time_label.setEnabled(False)
+                self.time_label.setText("00:00:00 / 00:00:00")
+                self.loop_checkbox.setEnabled(False)
 
     def _on_slider_pressed(self):
         self.is_slider_dragging = True

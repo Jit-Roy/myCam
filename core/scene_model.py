@@ -5,6 +5,7 @@ Engineered for PyCam Virtual Camera Studio.
 """
 
 from typing import List, Optional, Dict
+import cv2
 import numpy as np
 
 from PySide6.QtCore import QObject, Signal, QRectF, QPointF
@@ -111,12 +112,11 @@ class Scene(QObject):
 
         painter.end()
 
-        # Convert to BGR numpy array for PyCamWriter
-        converted = qimg.convertToFormat(QImage.Format.Format_BGR888)
-        w, h = converted.width(), converted.height()
-        bpl = converted.bytesPerLine()
-        ptr = converted.constBits()
-        bgr = np.frombuffer(ptr, dtype=np.uint8).reshape((h, bpl))[:, : w * 3].reshape((h, w, 3)).copy()
+        # Convert RGB32 (little-endian BGRA) to contiguous BGR via OpenCV SIMD
+        bpl = qimg.bytesPerLine()
+        ptr = qimg.constBits()
+        bgra = np.frombuffer(ptr, dtype=np.uint8).reshape((canvas_h, bpl // 4, 4))[:, :canvas_w, :]
+        bgr = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
 
         return qimg, bgr
 

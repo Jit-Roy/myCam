@@ -186,8 +186,18 @@ class VideoCanvas(QWidget):
                 painter.restore()
         painter.restore()
 
-        # If a scene item is selected, draw OBS-style overflow diagonal stripes for any off-canvas area
-        if self.selected_item and self.selected_item.visible:
+        # If a scene item is selected, draw OBS-style overflow diagonal stripes only if rotated or extending past canvas
+        if (
+            self.selected_item
+            and self.selected_item.visible
+            and (
+                getattr(self.selected_item, "rotation", 0.0) != 0.0
+                or self.selected_item.pos_x < 0.0
+                or self.selected_item.pos_y < 0.0
+                or (self.selected_item.pos_x + self.selected_item.width) > self.canvas_w
+                or (self.selected_item.pos_y + self.selected_item.height) > self.canvas_h
+            )
+        ):
             item_poly = self.selected_item.get_transform().map(
                 QPolygonF(QRectF(0, 0, self.selected_item.width, self.selected_item.height))
             )

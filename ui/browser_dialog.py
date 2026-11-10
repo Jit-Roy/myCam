@@ -9,10 +9,12 @@ Mirrors OBS Studio's browser source architecture:
 """
 
 import base64
+import concurrent.futures
 import json
 import os
 import sys
 import time
+import numpy as np
 # Ensure background/offscreen Chromium and Edge WebView2 views are never throttled, and media autoplay works
 if "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
     os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
@@ -32,7 +34,7 @@ if "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS" not in os.environ:
     )
 
 from typing import Optional
-from PySide6.QtCore import Qt, QUrl, Signal, QPoint, QEvent
+from PySide6.QtCore import Qt, QObject, QUrl, Signal, QPoint, QEvent, QTimer
 from PySide6.QtGui import QFont, QColor, QImage
 from PySide6.QtWidgets import (
     QDialog,
@@ -434,6 +436,11 @@ class BrowserPropertiesDialog(QDialog):
         }
 
 
+class _ScreencastDecodeBridge(QObject):
+    """Thread-safe signal bridge delivering off-thread decoded screencast QImages back to Qt GUI thread."""
+    frame_decoded = Signal(int, object, object, bool)  # nav_gen, session_id, QImage, has_alpha
+
+
 class BrowserInteractDialog(QDialog):
     """OBS-Style Live Interaction Window allowing direct clicks and typing on the active browser layer.
     Powered by Microsoft Edge WebView2 (Chromium with full H.264/AAC hardware codecs)
@@ -568,10 +575,27 @@ class BrowserInteractDialog(QDialog):
         self._capture_stream = None
         self._screencast_active = False
         self._screencast_failed = False
+        self._screencast_format = "png"
+        self._pending_restart_format: Optional[str] = None
+        self._restart_timer = QTimer(self)
+        self._restart_timer.setSingleShot(True)
+        self._restart_timer.timeout.connect(self._execute_screencast_restart)
+        self._nav_generation = 0
+        self._alpha_probe_count = 0
+        self._alpha_confirmed = False
         self._screencast_receiver = None
         self._screencast_frame_seq = 0
         self._last_screencast_at = 0.0
         self._screencast_frame_since_nav = False
+        self._pending_ack_sids = []
+        self._next_ack_at = 0.0
+        self._ack_timer = QTimer(self)
+        self._ack_timer.setSingleShot(True)
+        self._ack_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._ack_timer.timeout.connect(self._flush_screencast_ack)
+        self._decode_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
+        self._screencast_bridge = _ScreencastDecodeBridge(self)
+        self._screencast_bridge.frame_decoded.connect(self._on_screencast_decoded)
         self._win32_styled = False
         self._latest_qimage: Optional[QImage] = None
         self.custom_css: str = ""
@@ -756,8 +780,13 @@ class BrowserInteractDialog(QDialog):
             print(f"[BrowserInteractDialog] Error attaching WebView2 event listeners: {e}")
 
     def _start_cdp_screencast(self, core):
-        """Starts Chromium DevTools Protocol PNG screencast for zero-stall streaming with alpha."""
+        """Starts Chromium DevTools Protocol screencast with off-thread decoding and auto JPEG/PNG alpha switching."""
         try:
+            if self._decode_executor is None:
+                self._decode_executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="PyCamBrowserDec",
+                )
             # Ensure WebView2 transparent canvas override persists across page navigations
             core.CallDevToolsProtocolMethodAsync(
                 "Emulation.setDefaultBackgroundColorOverride",
@@ -766,6 +795,7 @@ class BrowserInteractDialog(QDialog):
             receiver = core.GetDevToolsProtocolEventReceiver("Page.screencastFrame")
             receiver.DevToolsProtocolEventReceived += self._on_screencast_frame
             self._screencast_receiver = receiver
+            self._screencast_format = "png"
             core.CallDevToolsProtocolMethodAsync(
                 "Page.startScreencast",
                 json.dumps({
@@ -780,48 +810,167 @@ class BrowserInteractDialog(QDialog):
             self._screencast_active = False
             self._screencast_failed = True
 
-    def _on_screencast_frame(self, sender, args):
-        if self._disposed or not self._webview2_ready:
+    def _switch_screencast_format(self, target_format: str):
+        """Stops active CDP screencast and schedules restart with target format ('jpeg' or 'png')."""
+        if self._disposed or not self._webview2_ready or self._screencast_failed:
+            return
+        if self._screencast_format == target_format and not self._restart_timer.isActive():
+            return
+        try:
+            webview = getattr(self.web_view, "_webview", None) if self.web_view else None
+            if webview is None or webview.IsDisposed or webview.CoreWebView2 is None:
+                return
+            self._screencast_format = target_format
+            self._pending_restart_format = target_format
+            if not self._restart_timer.isActive():
+                webview.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.stopScreencast", "{}")
+                self._restart_timer.start(40)
+        except Exception:
+            pass
+
+    def _execute_screencast_restart(self):
+        target_format = self._pending_restart_format
+        self._pending_restart_format = None
+        if self._disposed or not self._webview2_ready or not target_format:
+            return
+        try:
+            wv = getattr(self.web_view, "_webview", None) if self.web_view else None
+            if wv is None or wv.IsDisposed or wv.CoreWebView2 is None:
+                return
+            if target_format == "jpeg":
+                params = {"format": "jpeg", "quality": 82, "everyNthFrame": 1}
+            else:
+                wv.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                    "Emulation.setDefaultBackgroundColorOverride",
+                    json.dumps({"color": {"r": 0, "g": 0, "b": 0, "a": 0}}),
+                )
+                params = {"format": "png", "everyNthFrame": 1}
+            wv.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.startScreencast", json.dumps(params))
+        except Exception:
+            pass
+
+    def _flush_screencast_ack(self):
+        if not self._pending_ack_sids or self._disposed or not self._webview2_ready:
+            self._pending_ack_sids.clear()
+            return
+        sid = self._pending_ack_sids.pop(0)
+        try:
+            webview = getattr(self.web_view, "_webview", None) if self.web_view else None
+            if webview is not None and not webview.IsDisposed and webview.CoreWebView2 is not None:
+                webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                    "Page.screencastFrameAck",
+                    json.dumps({"sessionId": sid}),
+                )
+        except Exception:
+            pass
+        self._next_ack_at = time.perf_counter() + (1.0 / 30.0)
+        if self._pending_ack_sids:
+            self._ack_timer.start(33)
+
+    def _screencast_decode_worker(self, nav_gen: int, json_str: str, check_alpha: bool, is_png: bool):
+        if self._disposed:
             return
         sid = None
+        qimg = None
+        has_alpha = False
         try:
-            data = json.loads(args.ParameterObjectAsJson)
+            data = json.loads(json_str)
             sid = data.get("sessionId")
             b64_data = data.get("data")
             if b64_data:
                 raw = base64.b64decode(b64_data)
-                qimg = QImage.fromData(raw)
-                if not qimg.isNull():
-                    self._latest_qimage = qimg
-                    self._screencast_frame_seq += 1
-                    self._last_screencast_at = time.monotonic()
-                    self._screencast_frame_since_nav = True
+                decoded = QImage.fromData(raw)
+                if not decoded.isNull():
+                    if check_alpha and decoded.hasAlphaChannel():
+                        rgba = decoded.convertToFormat(QImage.Format.Format_RGBA8888)
+                        ptr = rgba.constBits()
+                        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(
+                            (rgba.height(), rgba.bytesPerLine() // 4, 4)
+                        )
+                        has_alpha = bool(np.any(arr[:, : rgba.width(), 3] < 250))
+                    if is_png and decoded.format() == QImage.Format.Format_ARGB32:
+                        decoded = decoded.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+                    qimg = decoded
         except Exception:
             pass
-        finally:
-            if sid is not None and not self._disposed:
-                try:
-                    webview = getattr(self.web_view, "_webview", None) if self.web_view else None
-                    if webview is not None and not webview.IsDisposed and webview.CoreWebView2 is not None:
-                        webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                            "Page.screencastFrameAck",
-                            json.dumps({"sessionId": sid}),
-                        )
-                except Exception:
-                    pass
+        try:
+            self._screencast_bridge.frame_decoded.emit(nav_gen, sid, qimg, has_alpha)
+        except RuntimeError:
+            pass
+
+    def _on_screencast_decoded(self, nav_gen: int, sid, qimg, has_alpha: bool):
+        if self._disposed or not self._webview2_ready:
+            return
+        if qimg is not None and not qimg.isNull():
+            self._latest_qimage = qimg
+            self._screencast_frame_seq += 1
+            self._last_screencast_at = time.monotonic()
+            self._screencast_frame_since_nav = True
+
+            # After page load settles, switch opaque webpages to fast JPEG (~10x smaller than PNG)
+            if (
+                nav_gen == self._nav_generation
+                and self._screencast_format == "png"
+                and not self._alpha_confirmed
+                and self._nav_completed
+                and (self._last_screencast_at - self._nav_done_at) >= 1.2
+            ):
+                if not has_alpha:
+                    self._switch_screencast_format("jpeg")
+                else:
+                    self._alpha_probe_count += 1
+                    if self._alpha_probe_count >= 2 and (self._last_screencast_at - self._nav_done_at) >= 2.8:
+                        self._alpha_confirmed = True
+
+        # Pace Chromium compositor acknowledgements to <=30 FPS cleanly
+        if sid is not None:
+            self._pending_ack_sids.append(sid)
+            if not self._ack_timer.isActive():
+                wait_ms = int(max(0.0, (self._next_ack_at - time.perf_counter()) * 1000.0))
+                if wait_ms <= 1:
+                    self._flush_screencast_ack()
+                else:
+                    self._ack_timer.start(wait_ms)
+
+    def _on_screencast_frame(self, sender, args):
+        if self._disposed or not self._webview2_ready or self._decode_executor is None:
+            return
+        try:
+            json_str = args.ParameterObjectAsJson
+            if not json_str:
+                return
+            nav_gen = self._nav_generation
+            is_png = (self._screencast_format == "png")
+            check_alpha = bool(
+                is_png
+                and not self._alpha_confirmed
+                and self._nav_completed
+                and (time.monotonic() - self._nav_done_at) >= 1.2
+            )
+            self._decode_executor.submit(
+                self._screencast_decode_worker, nav_gen, json_str, check_alpha, is_png
+            )
+        except Exception:
+            pass
 
     def _on_webview2_navigation_starting(self, sender, args):
         if self._disposed:
             return
+        self._nav_generation += 1
         self._nav_completed = False
         self._screencast_frame_since_nav = False
         self._fallback_captured_for_nav = False
+        self._alpha_probe_count = 0
+        self._alpha_confirmed = False
+        if self._screencast_active and not self._screencast_failed and (self._screencast_format != "png" or self._restart_timer.isActive()):
+            self._switch_screencast_format("png")
 
     def _on_webview2_navigation_completed(self, sender, args):
         if self._disposed:
             return
         self._nav_completed = True
         self._nav_done_at = time.monotonic()
+        self._screencast_frame_since_nav = False
         if self.custom_css:
             self.inject_css(self.custom_css)
 
@@ -1404,6 +1553,18 @@ class BrowserInteractDialog(QDialog):
         self._disposed = True
         self._webview2_ready = False
         self._screencast_active = False
+        self._pending_ack_sids.clear()
+        self._pending_restart_format = None
+        if hasattr(self, "_restart_timer") and self._restart_timer.isActive():
+            self._restart_timer.stop()
+        if hasattr(self, "_ack_timer") and self._ack_timer.isActive():
+            self._ack_timer.stop()
+        if getattr(self, "_decode_executor", None) is not None:
+            try:
+                self._decode_executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+            self._decode_executor = None
         self._reset_capture_task()
         if self.engine_type == "webview2" and self.web_view:
             try:
