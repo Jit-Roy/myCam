@@ -31,6 +31,7 @@ class MediaItem(QObject):
         browser_w: int = 1280,
         browser_h: int = 720,
         custom_css: str = "",
+        audio_device=None,
     ):
         super().__init__(parent)
         self.name = name
@@ -39,6 +40,7 @@ class MediaItem(QObject):
         self.browser_w: int = browser_w
         self.browser_h: int = browser_h
         self.custom_css: str = custom_css
+        self._audio_device = audio_device
 
         # Transform attributes
         self.pos_x: float = 0.0
@@ -145,6 +147,8 @@ class MediaItem(QObject):
             # Setup audio player for video audio track
             try:
                 self.audio_output = QAudioOutput(self)
+                if self._audio_device is not None and not isinstance(self._audio_device, str):
+                    self.audio_output.setDevice(self._audio_device)
                 self.player = QMediaPlayer(self)
                 self.player.setAudioOutput(self.audio_output)
                 self.player.setSource(QUrl.fromLocalFile(os.path.abspath(self.file_path)))
@@ -189,6 +193,7 @@ class MediaItem(QObject):
                 width=self.native_width,
                 height=self.native_height,
                 parent=parent_widget,
+                audio_device=self._audio_device,
             )
             self.web_view = self.interact_dialog.web_view
             self.engine_type = getattr(self.interact_dialog, "engine_type", "webengine")
@@ -316,8 +321,11 @@ class MediaItem(QObject):
 
     def set_audio_device(self, device):
         """Route audio to specific device."""
-        if self.audio_output:
+        self._audio_device = device
+        if self.audio_output and device is not None and not isinstance(device, str):
             self.audio_output.setDevice(device)
+        if self.item_type == "browser" and self.interact_dialog:
+            self.interact_dialog.set_audio_device(device)
 
     def set_volume(self, volume: float):
         """Set volume [0.0 - 1.0]."""
@@ -456,6 +464,8 @@ class MediaItem(QObject):
                     self.web_view.resize(w, h)
                     self.web_view.setUrl(QUrl.fromUserInput(url))
                     self._inject_custom_css()
+            if self._audio_device is not None:
+                self.interact_dialog.set_audio_device(self._audio_device)
 
         self._last_browser_grab = 0.0
         self.frame_updated.emit()

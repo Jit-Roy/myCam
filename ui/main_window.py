@@ -1230,6 +1230,7 @@ class MainWindow(QMainWindow):
             )
             name = os.path.basename(file_path)
 
+            current_dev = self.audio_device_combo.currentData()
             new_item = MediaItem(
                 name=name,
                 file_path=file_path,
@@ -1237,9 +1238,9 @@ class MainWindow(QMainWindow):
                 canvas_w=self.target_res[0],
                 canvas_h=self.target_res[1],
                 parent=self,
+                audio_device=current_dev,
             )
-            current_dev = self.audio_device_combo.currentData()
-            if current_dev:
+            if current_dev is not None:
                 new_item.set_audio_device(current_dev)
 
             scene.add_item(new_item)
@@ -1264,6 +1265,7 @@ class MainWindow(QMainWindow):
                 host = qurl.host()
                 name = host if host else "Browser Source"
 
+                current_dev = self.audio_device_combo.currentData()
                 new_item = MediaItem(
                     name=name,
                     file_path=url,
@@ -1274,7 +1276,10 @@ class MainWindow(QMainWindow):
                     browser_w=w,
                     browser_h=h,
                     custom_css=css,
+                    audio_device=current_dev,
                 )
+                if current_dev is not None:
+                    new_item.set_audio_device(current_dev)
                 scene.add_item(new_item)
                 self.canvas_widget.select_item(new_item)
                 self._refresh_sources_list()
@@ -1705,9 +1710,8 @@ class MainWindow(QMainWindow):
 
     def _on_audio_device_changed(self, index: int):
         dev = self.audio_device_combo.itemData(index)
-        if dev:
-            scene = self.scene_manager.active_scene
-            if scene:
+        if dev is not None:
+            for scene in self.scene_manager.scenes.values():
                 for item in scene.items:
                     item.set_audio_device(dev)
         self._schedule_cache_save()

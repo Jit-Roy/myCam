@@ -249,6 +249,13 @@ class AppCacheManager:
         saved_audio = settings.get("audio_device_desc")
         if saved_audio:
             idx = window.audio_device_combo.findText(saved_audio)
+            if idx < 0:
+                clean_saved = saved_audio.replace(" [Virtual Cable]", "").strip().lower()
+                for i in range(window.audio_device_combo.count()):
+                    item_txt = window.audio_device_combo.itemText(i).replace(" [Virtual Cable]", "").strip().lower()
+                    if item_txt == clean_saved or (clean_saved and (clean_saved in item_txt or item_txt in clean_saved)):
+                        idx = i
+                        break
             if idx >= 0:
                 window.audio_device_combo.setCurrentIndex(idx)
 
@@ -309,6 +316,7 @@ class AppCacheManager:
                     browser_w=int(it_data.get("browser_w", 1280)),
                     browser_h=int(it_data.get("browser_h", 720)),
                     custom_css=str(it_data.get("custom_css", "")),
+                    audio_device=current_audio_dev,
                 )
 
                 # Restore exact transform properties
@@ -333,7 +341,7 @@ class AppCacheManager:
                     if not item_is_playing:
                         item.set_playing(False)
 
-                if current_audio_dev:
+                if current_audio_dev is not None:
                     item.set_audio_device(current_audio_dev)
 
                 scene.add_item(item)
