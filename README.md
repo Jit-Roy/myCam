@@ -32,7 +32,7 @@
 
 Download the prebuilt portable archive directly and run `PyCam\PyCam.exe` after extracting:
 
-- **Direct Zip Download:** [PyCam-v1.1.0-win64.zip](https://github.com/Jit-Roy/PyCam/releases/download/v1.1.0/PyCam-v1.1.0-win64.zip)
+- **Direct Zip Download:** [PyCam-v1.2.0-win64.zip](https://github.com/Jit-Roy/PyCam/releases/download/v1.2.0/PyCam-v1.2.0-win64.zip)
 - **All Releases:** [GitHub Releases](https://github.com/Jit-Roy/PyCam/releases)
 
 ## Running from Source
