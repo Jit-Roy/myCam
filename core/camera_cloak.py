@@ -13,9 +13,10 @@ import winreg
 import subprocess
 import ctypes
 import shutil
+import threading
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QObject
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -87,9 +88,6 @@ def get_placeholder_path() -> str:
     return bundled_path
 
 
-_LOCAL_DRIVER_64 = get_driver_path(True)
-_LOCAL_DRIVER_32 = get_driver_path(False)
-
 CLSID_VIDEO_DEVICE_CATEGORY = "{860BB310-5D01-11d0-BD3B-00A0C911CE86}"
 CLSID_OBS_VIRTUAL_CAM = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 
@@ -147,7 +145,7 @@ class CameraCloak:
             return "PyCam Virtual Camera"
 
     @staticmethod
-    def set_name(name: str) -> bool:
+    def set_name(name: str, broadcast_if_unchanged: bool = True) -> bool:
         r"""
         Sets a custom FriendlyName in HKCU\Software\Classes (both 64-bit and 32-bit Wow6432Node).
         Registers standalone DirectShow InprocServer32 pointing directly to our local bundled driver
@@ -176,9 +174,8 @@ class CameraCloak:
 
         if is_already_registered:
             # Name and driver already match — no registry write needed.
-            # Only broadcast the device-change notification; do NOT kill VideoCaptureService
-            # here since the camera identity is unchanged and an active stream may be running.
-            CameraCloak.notify_system_device_change()
+            if broadcast_if_unchanged:
+                CameraCloak.notify_system_device_change()
             return True
 
         try:
@@ -221,7 +218,7 @@ class CameraCloak:
             # 3. Attempt to update HKLM (64-bit and 32-bit) if running with admin rights
             for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
                 try:
-                    driver_path = _LOCAL_DRIVER_64 if view == winreg.KEY_WOW64_64KEY else _LOCAL_DRIVER_32
+                    driver_path = driver_64 if view == winreg.KEY_WOW64_64KEY else driver_32
                     p_hklm_clsid = rf"SOFTWARE\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32"
                     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, p_hklm_clsid, 0, winreg.KEY_SET_VALUE | view) as k_hklm:
                         winreg.SetValueEx(k_hklm, None, 0, winreg.REG_SZ, driver_path)
@@ -297,12 +294,22 @@ class CameraCloak:
     def sanitize_placeholder_image():
         """
         Ensures assets/driver/placeholder.png has even dimensions (and ideally 1920x1080 16:9).
-        The DirectShow pycam driver requires even width and even height to convert to NV12.
-        An odd height (e.g. 941px) causes an out-of-bounds heap read and access violation crash in Chrome.
+        Uses a lightweight file stat stamp so verified launches skip decoding the PNG via PIL.
         """
         try:
             placeholder_path = get_placeholder_path()
             if os.path.exists(placeholder_path):
+                st = os.stat(placeholder_path)
+                stamp = f"{st.st_size}_{st.st_mtime_ns}"
+                stamp_path = os.path.join(os.path.dirname(placeholder_path), ".placeholder_verified")
+                if os.path.exists(stamp_path):
+                    try:
+                        with open(stamp_path, "r", encoding="ascii") as sf:
+                            if sf.read().strip() == stamp:
+                                return
+                    except Exception:
+                        pass
+
                 from PIL import Image
                 with Image.open(placeholder_path) as img:
                     w, h = img.size
@@ -310,6 +317,14 @@ class CameraCloak:
                         resized = img.resize((1920, 1080), Image.Resampling.LANCZOS)
                         resized.save(placeholder_path)
                         print(f"[CameraCloak] Sanitized placeholder image from ({w}x{h}) to 1920x1080.")
+                        st = os.stat(placeholder_path)
+                        stamp = f"{st.st_size}_{st.st_mtime_ns}"
+
+                try:
+                    with open(stamp_path, "w", encoding="ascii") as sf:
+                        sf.write(stamp)
+                except Exception:
+                    pass
         except Exception as e:
             print(f"[CameraCloak] Note on placeholder sanitization: {e}")
 
@@ -330,7 +345,11 @@ class CameraCloak:
             target_name = "PyCam Virtual Camera"
         else:
             target_name = current
-        CameraCloak.set_name(target_name)
+        CameraCloak.set_name(target_name, broadcast_if_unchanged=False)
+
+
+class _HwCamWorker(QObject):
+    finished = Signal(list)
 
 
 class CameraCloakDialog(QDialog):
@@ -512,10 +531,16 @@ class CameraCloakDialog(QDialog):
         layout.addWidget(QLabel("Select a Realistic Preset:"))
         self.preset_combo = QComboBox()
 
-        hw_cams = CameraCloak.detect_hardware_cameras()
-        if hw_cams:
-            for hw in hw_cams:
+        if CameraCloak._cached_hardware_cameras is not None:
+            for hw in CameraCloak._cached_hardware_cameras:
                 self.preset_combo.addItem(f"{hw} (Connected Hardware)", hw)
+        else:
+            self._hw_worker = _HwCamWorker(self)
+            self._hw_worker.finished.connect(self._on_hw_cams_loaded)
+            threading.Thread(
+                target=lambda: self._hw_worker.finished.emit(CameraCloak.detect_hardware_cameras()),
+                daemon=True,
+            ).start()
 
         for p in POPULAR_PRESETS:
             self.preset_combo.addItem(p, p)
@@ -568,6 +593,14 @@ class CameraCloakDialog(QDialog):
             if self.windowHandle():
                 self.windowHandle().startSystemMove()
         super().mousePressEvent(event)
+
+    def _on_hw_cams_loaded(self, hw_cams: List[str]):
+        if not hw_cams:
+            return
+        self.preset_combo.blockSignals(True)
+        for idx, hw in enumerate(hw_cams):
+            self.preset_combo.insertItem(idx, f"{hw} (Connected Hardware)", hw)
+        self.preset_combo.blockSignals(False)
 
     def _on_preset_changed(self, idx: int):
         data = self.preset_combo.currentData()

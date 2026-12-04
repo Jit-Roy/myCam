@@ -156,6 +156,15 @@ QLabel#timeLabel:disabled {
     border: none;
 }
 
+QLabel#missingPathLabel {
+    color: #d4d4d4;
+    background-color: #121212;
+    border: 1px solid #262626;
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-size: 11px;
+}
+
 /* Headers */
 QLabel#sectionHeader {
     color: #cccccc;
@@ -479,6 +488,14 @@ QComboBox::down-arrow {
 
 QComboBox::down-arrow:hover {
     image: url("__CHEVRON_DOWN_HOVER_SVG__");
+}
+
+QComboBox#speedCombo {
+    padding: 3px 22px 3px 8px;
+}
+
+QComboBox#speedCombo::drop-down {
+    width: 20px;
 }
 
 QLineEdit, QSpinBox, QDoubleSpinBox {

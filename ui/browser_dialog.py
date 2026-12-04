@@ -52,13 +52,6 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect,
     QSizeGrip,
 )
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import (
-    QWebEngineSettings,
-    QWebEnginePage,
-    QWebEngineScript,
-    QWebEnginePermission,
-)
 
 from ui.icon_provider import get_icon
 
@@ -839,29 +832,52 @@ _AUDIO_ROUTER_SHIM_TEMPLATE = r"""
 """
 
 
-class _PyCamWebEnginePage(QWebEnginePage):
-    """QWebEnginePage subclass that grants audio capture permission for sink enumeration and surfaces audio diagnostics."""
+_WEBENGINE_MODS = None
 
-    def __init__(self, source_name: str, parent=None):
-        super().__init__(parent)
-        self._source_name = source_name
-        self.permissionRequested.connect(self._on_permission_requested)
 
-    def _on_permission_requested(self, permission: QWebEnginePermission):
-        try:
-            ptype = permission.permissionType()
-            if ptype in (
-                QWebEnginePermission.PermissionType.MediaAudioCapture,
-                QWebEnginePermission.PermissionType.MediaAudioVideoCapture,
-            ):
-                permission.grant()
-        except Exception:
-            pass
+def _get_webengine_classes():
+    """Lazy-load QtWebEngine modules only if WebView2 is unavailable."""
+    global _WEBENGINE_MODS
+    if _WEBENGINE_MODS is None:
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        from PySide6.QtWebEngineCore import (
+            QWebEngineSettings,
+            QWebEnginePage,
+            QWebEngineScript,
+            QWebEnginePermission,
+        )
 
-    def javaScriptConsoleMessage(self, level, message, lineNumber, sourceId):
-        if isinstance(message, str) and message.startswith("[PyCamAudio]"):
-            print(f"[BrowserInteractDialog] ({self._source_name}) {message}")
-        super().javaScriptConsoleMessage(level, message, lineNumber, sourceId)
+        class _PyCamWebEnginePage(QWebEnginePage):
+            """QWebEnginePage subclass that grants audio capture permission for sink enumeration and surfaces audio diagnostics."""
+
+            def __init__(self, source_name: str, parent=None):
+                super().__init__(parent)
+                self._source_name = source_name
+                self.permissionRequested.connect(self._on_permission_requested)
+
+            def _on_permission_requested(self, permission: QWebEnginePermission):
+                try:
+                    ptype = permission.permissionType()
+                    if ptype in (
+                        QWebEnginePermission.PermissionType.MediaAudioCapture,
+                        QWebEnginePermission.PermissionType.MediaAudioVideoCapture,
+                    ):
+                        permission.grant()
+                except Exception:
+                    pass
+
+            def javaScriptConsoleMessage(self, level, message, lineNumber, sourceId):
+                if isinstance(message, str) and message.startswith("[PyCamAudio]"):
+                    print(f"[BrowserInteractDialog] ({self._source_name}) {message}")
+                super().javaScriptConsoleMessage(level, message, lineNumber, sourceId)
+
+        _WEBENGINE_MODS = (
+            QWebEngineView,
+            QWebEngineSettings,
+            QWebEngineScript,
+            _PyCamWebEnginePage,
+        )
+    return _WEBENGINE_MODS
 
 
 class BrowserInteractDialog(QDialog):
@@ -1129,7 +1145,8 @@ class BrowserInteractDialog(QDialog):
                 self.web_view = None
 
         if self.web_view is None:
-            # Fallback to Chromium WebEngine
+            # Fallback to Chromium WebEngine (lazy-loaded to avoid loading 154MB DLL unless needed)
+            QWebEngineView, QWebEngineSettings, _, _PyCamWebEnginePage = _get_webengine_classes()
             self.engine_type = "webengine"
             self.web_view = QWebEngineView(web_container)
             page = _PyCamWebEnginePage(self._source_name, self.web_view)
@@ -1622,6 +1639,7 @@ class BrowserInteractDialog(QDialog):
         if self._disposed or self.engine_type != "webengine" or not self.web_view:
             return
         try:
+            _, _, QWebEngineScript, _ = _get_webengine_classes()
             scripts = self.web_view.page().scripts()
             for existing in scripts.find("pycam-audio-router"):
                 scripts.remove(existing)

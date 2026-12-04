@@ -15,7 +15,7 @@ import sys
 from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, QSize, QEvent, QPoint
-from PySide6.QtGui import QFont, QIcon, QColor, QKeySequence, QShortcut, QPixmap, QCursor
+from PySide6.QtGui import QFont, QIcon, QColor, QKeySequence, QShortcut, QPixmap, QCursor, QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QMenu,
     QScrollArea,
+    QStackedWidget,
 )
 
 from core import get_base_dir
@@ -250,12 +251,11 @@ class MainWindow(QMainWindow):
             self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
         self.setMouseTracking(True)
 
-        # Set Window Icon
+        # Set Window Icon (defer native Win32 HWND HICON assignment to showEvent)
         base_dir = get_base_dir()
         icon_path = os.path.join(base_dir, "assets", "icons", "app_icon.ico")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
-        self._apply_win32_taskbar_icon()
 
         # Core State
         self.canvas_orientation = "landscape"  # Backwards compatibility ("landscape", "portrait", "square")
@@ -266,6 +266,11 @@ class MainWindow(QMainWindow):
         self.is_all_playing = True
         self.is_slider_dragging = False
         self.vcam_writer: Optional[PyCamWriter] = None
+        self._is_closing = False
+        self._startup_complete = False
+        self._taskbar_icon_applied = False
+        self._saved_audio_device_desc: Optional[str] = None
+        self._missing_target_item: Optional[MediaItem] = None
 
         # Scene Manager
         self.scene_manager = SceneManager(self)
@@ -277,7 +282,7 @@ class MainWindow(QMainWindow):
         self._cache_save_timer.setInterval(1000)
         self._cache_save_timer.timeout.connect(self._save_cached_state)
 
-        # Master Compositor Timer (~30 FPS)
+        # Master Compositor Timer
         self.master_timer = QTimer(self)
         self.master_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.master_timer.setInterval(33)
@@ -285,16 +290,52 @@ class MainWindow(QMainWindow):
 
         self._init_ui()
         self._init_signals()
-        self._populate_audio_devices()
 
-        # Restore cached session state (window geometry, settings, scenes, transforms)
+        # Restore lightweight session state (window geometry, settings, lazy scene shells) before first paint
         self._load_cached_state()
 
-        # Initialize pre-warmed virtual camera in standby mode
+        # Defer heavy hardware/decoder/DirectShow initialization until immediately after window paints
+        QTimer.singleShot(0, self._deferred_startup)
+
+    def _deferred_startup(self):
+        """Runs immediately after initial window paint for faster perceived startup."""
+        if self._is_closing:
+            return
+
+        # 1. Ensure camera cloak registration & driver path (fast stamp skips unchanged PNG/broadcast)
+        CameraCloak.ensure_stealth_applied()
+        current_cam = CameraCloak.get_current_name()
+        if hasattr(self, "cloak_btn"):
+            self.cloak_btn.setText(f"  Identity: {current_cam}")
+
+        # 2. Enumerate audio output devices and apply saved preference
+        self._populate_audio_devices()
+        if self._saved_audio_device_desc:
+            self._select_saved_audio_device(self._saved_audio_device_desc)
+        current_dev = self.audio_device_combo.currentData()
+        if current_dev is not None:
+            for scene in self.scene_manager.scenes.values():
+                for item in scene.items:
+                    item._audio_device = current_dev
+
+        # 3. Initialize pre-warmed virtual camera in standby mode before starting playback
         self._init_standby_vcam()
 
-        # Start master ticker
+        # 4. Hydrate active scene layers (inactive scenes stay deferred until switched to)
+        active_sc = self.scene_manager.active_scene
+        if active_sc:
+            active_sc.on_activated(self.is_all_playing)
+            if active_sc.items and not self.canvas_widget.selected_item:
+                self.canvas_widget.select_item(active_sc.items[-1])
+
+        self._refresh_sources_list()
+        self._update_media_bar()
+        self.canvas_widget.update()
+
+        # 5. Start master compositor ticker aligned to target FPS
+        self._sync_master_timer_interval()
         self.master_timer.start()
+        self._startup_complete = True
 
     def _init_standby_vcam(self):
         """Initializes and pre-warms the virtual camera in standby mode.
@@ -322,12 +363,18 @@ class MainWindow(QMainWindow):
             self.scene_manager.create_scene("Scene 1")
             self.scene_manager.set_active_scene("Scene 1")
 
-        # Sync media controls and toolbar with restored playback timestamp & state
+        # Bind status updates for runtime file deletion detection
+        for scene in self.scene_manager.scenes.values():
+            for item in scene.items:
+                item.status_changed.connect(self._on_media_item_status_changed)
+
+        # Sync media controls and toolbar with restored state
         self._update_media_bar()
         self._sync_play_buttons(self.is_all_playing)
 
         # Synchronize virtual camera DirectShow resolution config with restored settings
-        sync_vcam_config(self.target_res[0], self.target_res[1], self.target_fps)
+        stream_w, stream_h = self._get_vcam_stream_resolution()
+        sync_vcam_config(stream_w, stream_h, self.target_fps)
 
     def _save_cached_state(self):
         """Persists current studio session state to disk."""
@@ -335,7 +382,7 @@ class MainWindow(QMainWindow):
 
     def _schedule_cache_save(self):
         """Debounced state persistence trigger (1-second debounce)."""
-        if hasattr(self, "_cache_save_timer"):
+        if getattr(self, "_startup_complete", False) and hasattr(self, "_cache_save_timer"):
             self._cache_save_timer.start()
 
     def _create_card_header(self, title: str, icon_name: str) -> QWidget:
@@ -532,8 +579,17 @@ class MainWindow(QMainWindow):
         # ================= Media Playback & Seeking Controls (OBS-Style) =================
         media_bar = QWidget()
         media_bar.setObjectName("mediaBar")
-        media_bar_layout = QHBoxLayout(media_bar)
-        media_bar_layout.setContentsMargins(0, 4, 0, 4)
+        media_bar_outer = QVBoxLayout(media_bar)
+        media_bar_outer.setContentsMargins(0, 4, 0, 4)
+        media_bar_outer.setSpacing(0)
+
+        self.media_bar_stack = QStackedWidget()
+        self.media_bar_stack.setFixedHeight(30)
+
+        # Page 0: Video Playback, Speed & Seeking Transport
+        transport_page = QWidget()
+        media_bar_layout = QHBoxLayout(transport_page)
+        media_bar_layout.setContentsMargins(0, 0, 0, 0)
         media_bar_layout.setSpacing(10)
 
         self.media_play_btn = QPushButton()
@@ -559,6 +615,18 @@ class MainWindow(QMainWindow):
         self.media_fwd10_btn.setObjectName("miniBtn")
         self.media_fwd10_btn.setToolTip("Step Forward 10 Seconds")
 
+        self.speed_combo = QComboBox()
+        self.speed_combo.setObjectName("speedCombo")
+        self.speed_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.speed_combo.setMinimumWidth(68)
+        self.speed_combo.setFixedHeight(26)
+        self.speed_combo.setEnabled(False)
+        self.speed_combo.setToolTip("Playback Speed for Selected Video")
+        for sp in (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0):
+            label = f"{sp:g}x"
+            self.speed_combo.addItem(label, sp)
+        self.speed_combo.setCurrentIndex(3)  # 1x
+
         self.time_label = QLabel("00:00:00 / 00:00:00")
         self.time_label.setObjectName("timeLabel")
         self.time_label.setEnabled(False)
@@ -566,15 +634,47 @@ class MainWindow(QMainWindow):
         self.loop_checkbox = QCheckBox("Repeat / Loop")
         self.loop_checkbox.setChecked(True)
         self.loop_checkbox.setEnabled(False)
-        self.loop_checkbox.setToolTip("Loop media playback continuously")
+        self.loop_checkbox.setToolTip("Loop selected video playback continuously")
 
         media_bar_layout.addWidget(self.media_play_btn)
         media_bar_layout.addWidget(self.media_restart_btn)
         media_bar_layout.addWidget(self.media_back10_btn)
         media_bar_layout.addWidget(self.seek_slider, stretch=1)
         media_bar_layout.addWidget(self.media_fwd10_btn)
+        media_bar_layout.addWidget(self.speed_combo)
         media_bar_layout.addWidget(self.time_label)
         media_bar_layout.addWidget(self.loop_checkbox)
+
+        # Page 1: Contextual Missing-Media Path Recovery Strip
+        missing_page = QWidget()
+        missing_layout = QHBoxLayout(missing_page)
+        missing_layout.setContentsMargins(0, 0, 0, 0)
+        missing_layout.setSpacing(8)
+
+        missing_icon_lbl = QLabel()
+        missing_icon_lbl.setPixmap(get_icon("alert", 14).pixmap(14, 14))
+        missing_icon_lbl.setFixedSize(16, 16)
+        missing_layout.addWidget(missing_icon_lbl)
+
+        self.missing_path_label = QLabel("Missing File")
+        self.missing_path_label.setObjectName("missingPathLabel")
+        missing_layout.addWidget(self.missing_path_label, stretch=1)
+
+        self.missing_relink_btn = QPushButton("Update File Path...")
+        self.missing_relink_btn.setObjectName("miniBtn")
+        self.missing_relink_btn.setCursor(Qt.PointingHandCursor)
+        self.missing_relink_btn.setToolTip("Locate and relink replacement media while keeping layer transforms")
+        missing_layout.addWidget(self.missing_relink_btn)
+
+        self.missing_remove_btn = QPushButton("Remove")
+        self.missing_remove_btn.setObjectName("miniBtn")
+        self.missing_remove_btn.setCursor(Qt.PointingHandCursor)
+        self.missing_remove_btn.setToolTip("Remove missing layer from current scene")
+        missing_layout.addWidget(self.missing_remove_btn)
+
+        self.media_bar_stack.addWidget(transport_page)
+        self.media_bar_stack.addWidget(missing_page)
+        media_bar_outer.addWidget(self.media_bar_stack)
 
         main_layout.addWidget(media_bar)
 
@@ -592,6 +692,8 @@ class MainWindow(QMainWindow):
         scenes_layout.addWidget(self._create_card_header("SCENES", "film"))
 
         self.scenes_list = QListWidget()
+        self.scenes_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scenes_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         scenes_layout.addWidget(self.scenes_list)
 
         scenes_btn_row = QHBoxLayout()
@@ -620,6 +722,8 @@ class MainWindow(QMainWindow):
         sources_layout.addWidget(self._create_card_header("SOURCES (LAYERS)", "image"))
 
         self.sources_list = QListWidget()
+        self.sources_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sources_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.sources_list.setContextMenuPolicy(Qt.CustomContextMenu)
         sources_layout.addWidget(self.sources_list)
 
@@ -855,6 +959,7 @@ class MainWindow(QMainWindow):
         # Canvas Interactions
         self.canvas_widget.item_selected.connect(self._on_canvas_item_selected)
         self.canvas_widget.transform_changed.connect(self._on_canvas_transform_changed)
+        self.canvas_widget.item_relink_requested.connect(self._relink_media_item)
 
         # Transform Inputs
         self.pos_x_spin.valueChanged.connect(self._on_transform_input_changed)
@@ -881,6 +986,9 @@ class MainWindow(QMainWindow):
         # Virtual Camera & Controls
         self.vcam_toggle_btn.clicked.connect(self._toggle_vcam)
         self.loop_checkbox.toggled.connect(self._on_loop_toggled)
+        self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        self.missing_relink_btn.clicked.connect(self._relink_missing_target)
+        self.missing_remove_btn.clicked.connect(self._remove_missing_target)
 
         # Media Playback & Seeking Toolbar
         self.media_play_btn.clicked.connect(self._toggle_play_pause)
@@ -919,22 +1027,29 @@ class MainWindow(QMainWindow):
 
     # ---------------- Master Compositor Loop ----------------
 
+    def _sync_master_timer_interval(self):
+        interval = max(15, int(round(1000.0 / max(1, self.target_fps))))
+        if self.master_timer.interval() != interval:
+            self.master_timer.setInterval(interval)
+
     def _on_master_tick(self):
         scene = self.scene_manager.active_scene
         if not scene:
             return
 
-        # Advance video frames in active scene if playing
+        # Advance video/browser frames in active scene
+        any_updated = False
         if self.is_all_playing:
-            scene.update_all_videos()
+            any_updated = scene.update_all_videos()
         else:
             # Even when video playback is paused, live browser sources must keep streaming
             for item in scene.items:
                 if item.item_type == "browser" and item.visible:
-                    item.update_browser_frame()
+                    if item.update_browser_frame():
+                        any_updated = True
 
         # Composite full-res scene only when Live broadcasting; in standby/offline mode,
-        # preview canvas draws directly in paintEvent and VirtualCam uses cached NV12 placeholder
+        # preview canvas draws directly on dirty frames and VirtualCam uses cached NV12 placeholder
         if self.vcam_writer:
             if self.is_vcam_running:
                 _, bgr = scene.composite(self.target_res[0], self.target_res[1])
@@ -942,11 +1057,10 @@ class MainWindow(QMainWindow):
             else:
                 self.vcam_writer.write_standby_frame()
 
-        # Redraw canvas
-        self.canvas_widget.update()
-
-        # Update Media Playback & Seeking Toolbar
-        self._update_media_bar()
+        # Skip redundant UI repaints and label updates when nothing on canvas changed
+        if any_updated:
+            self.canvas_widget.update()
+            self._update_media_bar()
 
     # ---------------- Media Seeking & Playback Controls ----------------
 
@@ -957,19 +1071,52 @@ class MainWindow(QMainWindow):
         secs = total_sec % 60
         return f"{hrs:02d}:{mins:02d}:{secs:02d}"
 
-    def _get_active_video_item(self) -> Optional[MediaItem]:
+    def _get_active_video_item(self, include_missing: bool = False) -> Optional[MediaItem]:
         item = self.canvas_widget.selected_item
-        if item and item.item_type == "video":
+        if item and item.item_type == "video" and (include_missing or not getattr(item, "is_missing", False)):
             return item
         scene = self.scene_manager.active_scene
         if scene:
             for it in reversed(scene.items):
-                if it.item_type == "video":
+                if it.item_type == "video" and (include_missing or not getattr(it, "is_missing", False)):
                     return it
         return None
 
     def _update_media_bar(self):
-        video_item = self._get_active_video_item()
+        selected = self.canvas_widget.selected_item
+        missing_target = None
+        if selected and selected.item_type in ("photo", "video") and getattr(selected, "is_missing", False):
+            missing_target = selected
+        elif selected is None:
+            candidate = self._get_active_video_item(include_missing=True)
+            if candidate and getattr(candidate, "is_missing", False):
+                missing_target = candidate
+            else:
+                scene = self.scene_manager.active_scene
+                if scene and scene.items:
+                    top_item = scene.items[-1]
+                    if top_item.item_type in ("photo", "video") and getattr(top_item, "is_missing", False):
+                        missing_target = top_item
+
+        if missing_target is not None:
+            self._missing_target_item = missing_target
+            if self.media_bar_stack.currentIndex() != 1:
+                self.media_bar_stack.setCurrentIndex(1)
+            raw_path = missing_target.file_path or missing_target.name
+            avail_w = max(240, self.media_bar_stack.width() - 280)
+            fm = QFontMetrics(self.missing_path_label.font())
+            elided = fm.elidedText(raw_path, Qt.ElideMiddle, avail_w)
+            self.missing_path_label.setText(f"Missing: {elided}")
+            self.missing_path_label.setToolTip(
+                f"Missing file: {raw_path}\nClick 'Update File Path...' or double-click the source to relink."
+            )
+            return
+
+        self._missing_target_item = None
+        if self.media_bar_stack.currentIndex() != 0:
+            self.media_bar_stack.setCurrentIndex(0)
+
+        video_item = self._get_active_video_item(include_missing=False)
         if video_item:
             if not self.media_play_btn.isEnabled():
                 self.media_play_btn.setEnabled(True)
@@ -977,8 +1124,32 @@ class MainWindow(QMainWindow):
                 self.media_back10_btn.setEnabled(True)
                 self.media_fwd10_btn.setEnabled(True)
                 self.seek_slider.setEnabled(True)
+                self.speed_combo.setEnabled(True)
                 self.time_label.setEnabled(True)
                 self.loop_checkbox.setEnabled(True)
+
+            # Sync per-video speed selector cleanly
+            target_speed = float(getattr(video_item, "playback_speed", 1.0))
+            self.speed_combo.blockSignals(True)
+            matched_idx = self.speed_combo.findData(target_speed)
+            if matched_idx < 0:
+                best_idx = 3
+                best_diff = 999.0
+                for i in range(self.speed_combo.count()):
+                    d = abs(float(self.speed_combo.itemData(i)) - target_speed)
+                    if d < best_diff:
+                        best_diff = d
+                        best_idx = i
+                matched_idx = best_idx
+            if self.speed_combo.currentIndex() != matched_idx:
+                self.speed_combo.setCurrentIndex(matched_idx)
+            self.speed_combo.blockSignals(False)
+
+            # Sync per-video loop toggle cleanly
+            if self.loop_checkbox.isChecked() != bool(video_item.is_looping):
+                self.loop_checkbox.blockSignals(True)
+                self.loop_checkbox.setChecked(bool(video_item.is_looping))
+                self.loop_checkbox.blockSignals(False)
 
             dur_ms = video_item.get_duration_ms()
             cur_ms = video_item.get_time_ms()
@@ -1000,6 +1171,10 @@ class MainWindow(QMainWindow):
                 self.media_fwd10_btn.setEnabled(False)
                 self.seek_slider.setEnabled(False)
                 self.seek_slider.setValue(0)
+                self.speed_combo.setEnabled(False)
+                self.speed_combo.blockSignals(True)
+                self.speed_combo.setCurrentIndex(3)
+                self.speed_combo.blockSignals(False)
                 self.time_label.setEnabled(False)
                 self.time_label.setText("00:00:00 / 00:00:00")
                 self.loop_checkbox.setEnabled(False)
@@ -1070,12 +1245,32 @@ class MainWindow(QMainWindow):
         self._schedule_cache_save()
 
     def _on_loop_toggled(self, loop: bool):
-        scene = self.scene_manager.active_scene
-        if scene:
-            for item in scene.items:
-                if item.item_type == "video":
-                    item.set_loop(loop)
+        video_item = self._get_active_video_item(include_missing=False)
+        if video_item:
+            video_item.set_loop(loop)
+        else:
+            scene = self.scene_manager.active_scene
+            if scene:
+                for item in scene.items:
+                    if item.item_type == "video":
+                        item.set_loop(loop)
         self._schedule_cache_save()
+
+    def _on_speed_changed(self, index: int):
+        if index < 0:
+            return
+        speed = self.speed_combo.itemData(index)
+        if speed is None:
+            return
+        video_item = self._get_active_video_item(include_missing=False)
+        if video_item:
+            video_item.set_playback_speed(float(speed))
+            self._schedule_cache_save()
+
+    def _on_media_item_status_changed(self):
+        self._refresh_sources_list()
+        self._update_media_bar()
+        self.canvas_widget.update()
 
     # ---------------- Scenes Management ----------------
 
@@ -1097,7 +1292,7 @@ class MainWindow(QMainWindow):
             item = self.scenes_list.item(row)
             if item:
                 scene_name = item.data(Qt.UserRole)
-                self.scene_manager.set_active_scene(scene_name)
+                self.scene_manager.set_active_scene(scene_name, global_playing=self.is_all_playing)
 
     def _on_active_scene_changed(self, name: str):
         scene = self.scene_manager.active_scene
@@ -1143,19 +1338,31 @@ class MainWindow(QMainWindow):
         scene = self.scene_manager.active_scene
         if scene:
             for item in reversed(scene.items):
+                is_missing = bool(getattr(item, "is_missing", False))
                 if item.item_type == "browser":
                     icon_name = "globe"
                     prefix = "[Browser] "
+                elif is_missing:
+                    icon_name = "alert"
+                    prefix = ""
                 elif item.item_type == "photo":
                     icon_name = "image"
                     prefix = ""
                 else:
                     icon_name = "film"
                     prefix = ""
+                missing_tag = " (Missing)" if is_missing else ""
                 vis_tag = "" if item.visible else " (Hidden)"
-                list_item = QListWidgetItem(f"{prefix}{item.name}{vis_tag}")
+                list_item = QListWidgetItem(f"{prefix}{item.name}{missing_tag}{vis_tag}")
                 list_item.setIcon(get_icon(icon_name, 14))
                 list_item.setData(Qt.UserRole, item)
+                if is_missing:
+                    list_item.setForeground(QColor("#9a9a9a"))
+                    list_item.setToolTip(
+                        f"Missing file: {item.file_path}\nDouble-click or right-click to update path"
+                    )
+                else:
+                    list_item.setToolTip(item.file_path)
                 self.sources_list.addItem(list_item)
                 if item == self.canvas_widget.selected_item:
                     self.sources_list.setCurrentItem(list_item)
@@ -1166,8 +1373,14 @@ class MainWindow(QMainWindow):
         if not list_item:
             return
         item = list_item.data(Qt.UserRole)
-        if item and item.item_type == "browser":
+        if not item:
+            return
+        if item.item_type == "browser":
             item.open_interact_window()
+        elif getattr(item, "is_missing", False):
+            self._relink_media_item(item)
+        else:
+            self._edit_media_properties(item)
 
     def _show_sources_context_menu(self, pos: QPoint):
         list_item = self.sources_list.itemAt(pos)
@@ -1185,6 +1398,15 @@ class MainWindow(QMainWindow):
             act_interact.triggered.connect(item.open_interact_window)
             act_props = menu.addAction("Properties...")
             act_props.triggered.connect(lambda: self._edit_browser_properties(item))
+            menu.addSeparator()
+        else:
+            relink_label = "Update File Path..." if getattr(item, "is_missing", False) else "Replace File..."
+            act_relink = menu.addAction(get_icon("alert" if getattr(item, "is_missing", False) else item.item_type == "photo" and "image" or "film", 14), relink_label)
+            act_relink.triggered.connect(lambda: self._relink_media_item(item))
+            act_reload = menu.addAction(get_icon("restart", 14), "Reload")
+            act_reload.triggered.connect(lambda: self._reload_media_item(item))
+            act_props = menu.addAction("Properties...")
+            act_props.triggered.connect(lambda: self._edit_media_properties(item))
             menu.addSeparator()
 
         act_vis = menu.addAction(get_icon("eye", 14), "Hide" if item.visible else "Show")
@@ -1209,6 +1431,95 @@ class MainWindow(QMainWindow):
                 item = list_item.data(Qt.UserRole)
                 self.canvas_widget.select_item(item)
 
+    def _relink_missing_target(self):
+        target = self._missing_target_item or self.canvas_widget.selected_item
+        if target and target.item_type in ("photo", "video"):
+            self._relink_media_item(target)
+
+    def _remove_missing_target(self):
+        target = self._missing_target_item or self.canvas_widget.selected_item
+        scene = self.scene_manager.active_scene
+        if scene and target and target in scene.items:
+            scene.remove_item(target)
+            if self.canvas_widget.selected_item == target:
+                self.canvas_widget.select_item(None)
+            self._refresh_sources_list()
+            self._update_media_bar()
+            self._schedule_cache_save()
+
+    def _relink_media_item(self, item: MediaItem):
+        if not item or item.item_type == "browser":
+            return
+        from ui.media_dialog import find_existing_start_dir
+
+        if item.item_type == "video":
+            filters = (
+                "Videos (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.flv *.wmv *.ts);;"
+                "Photos (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.tiff);;"
+                "All Files (*.*)"
+            )
+        else:
+            filters = (
+                "Photos (*.png *.jpg *.jpeg *.bmp *.webp *.gif *.tiff);;"
+                "Videos (*.mp4 *.mkv *.avi *.mov *.webm *.m4v *.flv *.wmv *.ts);;"
+                "All Files (*.*)"
+            )
+
+        start_dir = find_existing_start_dir(item.file_path)
+        new_path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Update File Path - {item.name}",
+            start_dir,
+            filters,
+        )
+        if not new_path:
+            return
+
+        current_dev = self.audio_device_combo.currentData()
+        if current_dev is not None:
+            item._audio_device = current_dev
+        item.relink_file(new_path, update_name=True)
+        self._refresh_sources_list()
+        self._update_media_bar()
+        self._update_transform_controls(item)
+        self.canvas_widget.update()
+        self._schedule_cache_save()
+
+    def _reload_media_item(self, item: MediaItem):
+        if not item or item.item_type == "browser":
+            return
+        item.reload_media()
+        self._refresh_sources_list()
+        self._update_media_bar()
+        self.canvas_widget.update()
+
+    def _edit_media_properties(self, item: MediaItem):
+        if not item or item.item_type == "browser":
+            return
+        from ui.media_dialog import MediaPropertiesDialog
+
+        dlg = MediaPropertiesDialog(
+            source_name=item.name,
+            file_path=item.file_path,
+            item_type=item.item_type,
+            is_looping=item.is_looping,
+            parent=self,
+        )
+        if dlg.exec() == MediaPropertiesDialog.Accepted:
+            vals = dlg.get_values()
+            new_path = vals["file_path"]
+            new_loop = vals["is_looping"]
+            if new_path and os.path.normpath(new_path) != os.path.normpath(item.file_path):
+                current_dev = self.audio_device_combo.currentData()
+                if current_dev is not None:
+                    item._audio_device = current_dev
+                item.relink_file(new_path, update_name=True)
+            item.set_loop(new_loop)
+            self._refresh_sources_list()
+            self._update_media_bar()
+            self.canvas_widget.update()
+            self._schedule_cache_save()
+
     def _add_media_dialog(self):
         filters = (
             "All Media (*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.avi *.mov *.webm);;"
@@ -1223,11 +1534,7 @@ class MainWindow(QMainWindow):
         scene = self.scene_manager.active_scene
         if scene:
             ext = os.path.splitext(file_path)[1].lower()
-            item_type = (
-                "video"
-                if ext in [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"]
-                else "photo"
-            )
+            item_type = "video" if ext in MediaItem.VIDEO_EXTENSIONS else "photo"
             name = os.path.basename(file_path)
 
             current_dev = self.audio_device_combo.currentData()
@@ -1242,10 +1549,12 @@ class MainWindow(QMainWindow):
             )
             if current_dev is not None:
                 new_item.set_audio_device(current_dev)
+            new_item.status_changed.connect(self._on_media_item_status_changed)
 
             scene.add_item(new_item)
             self.canvas_widget.select_item(new_item)
             self._refresh_sources_list()
+            self._update_media_bar()
             self._schedule_cache_save()
 
     def _add_browser_dialog(self):
@@ -1349,6 +1658,7 @@ class MainWindow(QMainWindow):
     def _on_canvas_item_selected(self, item: Optional[MediaItem]):
         self._update_transform_controls(item)
         self._refresh_sources_list()
+        self._update_media_bar()
 
     def _on_canvas_transform_changed(self, item: MediaItem):
         self._update_transform_controls(item)
@@ -1498,6 +1808,13 @@ class MainWindow(QMainWindow):
             act_props = menu.addAction("Properties...")
             act_props.triggered.connect(lambda: self._edit_browser_properties(item))
             menu.addSeparator()
+        else:
+            relink_label = "Update File Path..." if getattr(item, "is_missing", False) else "Replace File..."
+            act_relink = menu.addAction(relink_label)
+            act_relink.triggered.connect(lambda: self._relink_media_item(item))
+            act_props = menu.addAction("Properties...")
+            act_props.triggered.connect(lambda: self._edit_media_properties(item))
+            menu.addSeparator()
 
         act_flip_h = menu.addAction("Flip Horizontal")
         act_flip_v = menu.addAction("Flip Vertical")
@@ -1528,7 +1845,7 @@ class MainWindow(QMainWindow):
             return
         self._set_aspect_ratio(key)
 
-    def _set_aspect_ratio(self, key: str):
+    def _set_aspect_ratio(self, key: str, apply_changes: bool = True):
         """Applies the selected aspect ratio preset (16:9, 9:16, 1:1, 4:3, 3:4)."""
         if key not in ASPECT_RATIO_PRESETS:
             return
@@ -1560,7 +1877,8 @@ class MainWindow(QMainWindow):
             self.res_combo.setCurrentIndex(min(cur_idx, self.res_combo.count() - 1))
             self.res_combo.blockSignals(False)
 
-        self._on_res_fps_changed()
+        if apply_changes:
+            self._on_res_fps_changed()
 
     def _set_canvas_orientation(self, orientation: str):
         """Backwards compatibility helper."""
@@ -1588,7 +1906,7 @@ class MainWindow(QMainWindow):
             return (1920, 1080)
         return (1280, 720)
 
-    def _on_res_fps_changed(self):
+    def _on_res_fps_changed(self, *args, save_cache: bool = True):
         res_idx = self.res_combo.currentIndex()
         if res_idx < 0:
             res_idx = 0
@@ -1603,6 +1921,7 @@ class MainWindow(QMainWindow):
 
         fps_idx = self.fps_combo.currentIndex()
         self.target_fps = 30 if fps_idx == 0 else 60
+        self._sync_master_timer_interval()
 
         self.canvas_widget.set_canvas_resolution(self.target_res[0], self.target_res[1])
 
@@ -1620,7 +1939,8 @@ class MainWindow(QMainWindow):
             self.vcam_writer = PyCamWriter(width=stream_w, height=stream_h, fps=self.target_fps)
             self.vcam_writer.start()
             self.is_vcam_running = was_running
-        self._schedule_cache_save()
+        if save_cache:
+            self._schedule_cache_save()
 
     def _toggle_vcam(self):
         if self.is_vcam_running:
@@ -1692,6 +2012,7 @@ class MainWindow(QMainWindow):
     # ---------------- Audio Setup ----------------
 
     def _populate_audio_devices(self):
+        self.audio_device_combo.blockSignals(True)
         self.audio_device_combo.clear()
         devices = MediaSource.get_audio_devices()
 
@@ -1707,6 +2028,23 @@ class MainWindow(QMainWindow):
 
         if devices:
             self.audio_device_combo.setCurrentIndex(preferred_idx)
+        self.audio_device_combo.blockSignals(False)
+
+    def _select_saved_audio_device(self, saved_audio: str):
+        if not saved_audio or self.audio_device_combo.count() == 0:
+            return
+        idx = self.audio_device_combo.findText(saved_audio)
+        if idx < 0:
+            clean_saved = saved_audio.replace(" [Virtual Cable]", "").strip().lower()
+            for i in range(self.audio_device_combo.count()):
+                item_txt = self.audio_device_combo.itemText(i).replace(" [Virtual Cable]", "").strip().lower()
+                if item_txt == clean_saved or (clean_saved and (clean_saved in item_txt or item_txt in clean_saved)):
+                    idx = i
+                    break
+        if idx >= 0:
+            self.audio_device_combo.blockSignals(True)
+            self.audio_device_combo.setCurrentIndex(idx)
+            self.audio_device_combo.blockSignals(False)
 
     def _on_audio_device_changed(self, index: int):
         dev = self.audio_device_combo.itemData(index)
@@ -1717,6 +2055,7 @@ class MainWindow(QMainWindow):
         self._schedule_cache_save()
 
     def closeEvent(self, event):
+        self._is_closing = True
         if hasattr(self, "_cache_save_timer") and self._cache_save_timer.isActive():
             self._cache_save_timer.stop()
         self._save_cached_state()
@@ -1764,6 +2103,8 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if hasattr(self, "media_bar_stack") and self.media_bar_stack.currentIndex() == 1:
+            self._update_media_bar()
         self._schedule_cache_save()
 
     def moveEvent(self, event):
@@ -1895,7 +2236,9 @@ class MainWindow(QMainWindow):
     def showEvent(self, event):
         super().showEvent(event)
         self._apply_win32_window_styles()
-        self._apply_win32_taskbar_icon()
+        if not getattr(self, "_taskbar_icon_applied", False):
+            self._apply_win32_taskbar_icon()
+            self._taskbar_icon_applied = True
         if getattr(self, "_start_maximized", False):
             self.showMaximized()
             self.btn_maximize.setText("\uE923")

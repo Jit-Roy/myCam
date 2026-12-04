@@ -39,6 +39,7 @@ class VideoCanvas(QWidget):
 
     item_selected = Signal(object)
     transform_changed = Signal(object)
+    item_relink_requested = Signal(object)
 
     # Interaction modes
     MODE_NONE = 0
@@ -485,6 +486,20 @@ class VideoCanvas(QWidget):
         self.mode = self.MODE_NONE
         self.active_handle = -1
         self.unsetCursor()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent):
+        if event.button() == Qt.LeftButton and self.current_scene:
+            canvas_pt = self._to_canvas_coords(event.position())
+            for item in reversed(self.current_scene.items):
+                if not item.visible:
+                    continue
+                if self._hit_test_item_body(item, canvas_pt):
+                    if getattr(item, "is_missing", False) and item.item_type in ("photo", "video"):
+                        self.item_relink_requested.emit(item)
+                        event.accept()
+                        return
+                    break
+        super().mouseDoubleClickEvent(event)
 
     def _update_hover_cursor(self, mouse_pt: QPointF):
         if self.selected_item and self.selected_item.visible and not self.selected_item.locked:

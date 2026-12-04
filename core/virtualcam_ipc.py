@@ -96,14 +96,15 @@ def release_stale_camera_locks():
     try:
         import psutil
         my_pid = os.getpid()
-        for p in psutil.process_iter(['pid', 'name', 'cmdline']):
+        browser_names = ("chrome.exe", "msedge.exe", "brave.exe")
+        for p in psutil.process_iter(["pid", "name"]):
             try:
-                if p.info['pid'] == my_pid:
+                if p.info["pid"] == my_pid:
                     continue
-                name = (p.info.get('name') or '').lower()
-                if name in ('chrome.exe', 'msedge.exe', 'brave.exe'):
-                    cmd = ' '.join(p.info.get('cmdline') or [])
-                    if 'VideoCaptureService' in cmd or 'video_capture.mojom' in cmd:
+                name = (p.info.get("name") or "").lower()
+                if name in browser_names:
+                    cmd = " ".join(p.cmdline() or ())
+                    if "VideoCaptureService" in cmd or "video_capture.mojom" in cmd:
                         p.kill()
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
@@ -211,23 +212,71 @@ class PyCamWriter:
         self.write_counter = 0
         self.is_active = False
         self.placeholder_nv12 = None
+        self._standby_dirty_slots = 0
+        self._nv12_buf = np.empty((self.height + self.height // 2, self.width), dtype=np.uint8)
         self._lock = threading.Lock()
 
+    def _bgr_to_nv12_into_buf(self, bgr: np.ndarray) -> ctypes.c_void_p:
+        """Convert BGR frame into pre-allocated NV12 buffer and return its memory pointer."""
+        h, w = bgr.shape[:2]
+        if h != self.height or w != self.width:
+            bgr = fit_image_to_canvas(bgr, self.width, self.height)
+            h, w = self.height, self.width
+
+        i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+        self._nv12_buf[:h] = i420[:h]
+        uv = self._nv12_buf[h:].reshape(-1)
+        uv[0::2] = i420[h : h + h // 4].reshape(-1)
+        uv[1::2] = i420[h + h // 4 :].reshape(-1)
+        return self._nv12_buf.ctypes.data
+
     def _prepare_placeholder(self):
-        """Loads assets/driver/placeholder.png and pre-encodes it into NV12 matching self.width x self.height."""
+        """Loads assets/driver/placeholder.png (with disk NV12 cache) matching self.width x self.height."""
         try:
             from core import get_base_dir
             base_dir = get_base_dir()
+            local_appdata = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or ""
+            driver_dir = os.path.join(local_appdata, "PyCamStudio", "driver") if local_appdata else ""
             candidate_paths = [
                 os.path.join(base_dir, "assets", "driver", "placeholder.png"),
-                os.path.join(os.environ.get("LOCALAPPDATA", ""), "PyCamStudio", "driver", "placeholder.png"),
+                os.path.join(driver_dir, "placeholder.png") if driver_dir else "",
             ]
             for p_path in candidate_paths:
                 if p_path and os.path.exists(p_path):
+                    st = os.stat(p_path)
+                    stamp = f"{st.st_size}_{st.st_mtime_ns}"
+                    cache_nv12 = (
+                        os.path.join(driver_dir, f"placeholder_{self.width}x{self.height}.nv12")
+                        if driver_dir
+                        else ""
+                    )
+                    cache_meta = f"{cache_nv12}.meta" if cache_nv12 else ""
+
+                    # Fast path: reuse pre-encoded NV12 bytes from disk cache (~1ms vs PNG decode + YUV resize)
+                    if cache_nv12 and os.path.exists(cache_nv12) and os.path.exists(cache_meta):
+                        try:
+                            with open(cache_meta, "r", encoding="ascii") as mf:
+                                saved_stamp = mf.read().strip()
+                            if saved_stamp == stamp and os.path.getsize(cache_nv12) == self.frame_size:
+                                with open(cache_nv12, "rb") as nf:
+                                    self.placeholder_nv12 = nf.read()
+                                return
+                        except Exception:
+                            pass
+
                     img = cv2.imread(p_path)
                     if img is not None:
                         fitted = fit_image_to_canvas(img, self.width, self.height)
                         self.placeholder_nv12 = bgr_to_nv12(fitted)
+                        if cache_nv12:
+                            try:
+                                os.makedirs(driver_dir, exist_ok=True)
+                                with open(cache_nv12, "wb") as nf:
+                                    nf.write(self.placeholder_nv12)
+                                with open(cache_meta, "w", encoding="ascii") as mf:
+                                    mf.write(stamp)
+                            except Exception:
+                                pass
                         return
         except Exception as e:
             print(f"[VirtualCam] Note loading placeholder image: {e}")
@@ -327,6 +376,7 @@ class PyCamWriter:
                 ts_ptr[0] = now_ts
                 dest = self.p_buf + off + 0x20
                 ctypes.memmove(dest, self.placeholder_nv12, len(self.placeholder_nv12))
+            self._standby_dirty_slots = 0
 
             # Atomically construct and write valid header so reader threads NEVER see zero width/height
             header_data = (ctypes.c_uint32 * 12)(
@@ -367,10 +417,11 @@ class PyCamWriter:
             ts_ptr = ctypes.cast(self.p_buf + self.buf_offsets[buf_idx], ctypes.POINTER(ctypes.c_uint64))
             ts_ptr[0] = int(time.time() * 10_000_000)
 
-            dest_offset = self.buf_offsets[buf_idx] + 0x20
-            dest_ptr = self.p_buf + dest_offset
-
-            ctypes.memmove(dest_ptr, self.placeholder_nv12, len(self.placeholder_nv12))
+            # Copy placeholder bytes only until all 3 triple-buffers are restored after live mode
+            if self._standby_dirty_slots > 0:
+                dest_ptr = self.p_buf + self.buf_offsets[buf_idx] + 0x20
+                ctypes.memmove(dest_ptr, self.placeholder_nv12, len(self.placeholder_nv12))
+                self._standby_dirty_slots -= 1
 
             header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
             header[0] = self.write_counter
@@ -384,11 +435,8 @@ class PyCamWriter:
             if not self.is_active or not self.p_buf:
                 return
 
-            h, w = bgr_image.shape[:2]
-            if w != self.width or h != self.height:
-                bgr_image = fit_image_to_canvas(bgr_image, self.width, self.height)
-
-            nv12_bytes = bgr_to_nv12(bgr_image)
+            src_ptr = self._bgr_to_nv12_into_buf(bgr_image)
+            self._standby_dirty_slots = 3
             self.write_counter += 1
             buf_idx = self.write_counter % 3
 
@@ -396,10 +444,8 @@ class PyCamWriter:
             ts_ptr = ctypes.cast(self.p_buf + self.buf_offsets[buf_idx], ctypes.POINTER(ctypes.c_uint64))
             ts_ptr[0] = int(time.time() * 10_000_000)
 
-            dest_offset = self.buf_offsets[buf_idx] + 0x20
-            dest_ptr = self.p_buf + dest_offset
-
-            ctypes.memmove(dest_ptr, nv12_bytes, len(nv12_bytes))
+            dest_ptr = self.p_buf + self.buf_offsets[buf_idx] + 0x20
+            ctypes.memmove(dest_ptr, src_ptr, self.frame_size)
 
             header = (ctypes.c_uint32 * 12).from_address(self.p_buf)
             header[0] = self.write_counter

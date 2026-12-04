@@ -57,6 +57,7 @@ hiddenimports = [
     "ui.browser_dialog",
     "ui.icon_provider",
     "ui.main_window",
+    "ui.media_dialog",
     "ui.theme",
     "ui.video_canvas",
 ]

@@ -151,13 +151,18 @@ class AppCacheManager:
         }
 
         # 2. Settings & Hardware Cloaking
+        audio_desc = (
+            window.audio_device_combo.currentText()
+            if window.audio_device_combo.count() > 0
+            else (getattr(window, "_saved_audio_device_desc", "") or "")
+        )
         settings_data = {
             "camera_identity": CameraCloak.get_current_name(),
             "aspect_ratio": getattr(window, "current_aspect_ratio", "16:9"),
             "orientation": getattr(window, "current_aspect_ratio", "16:9"),
             "resolution": window.res_combo.currentText(),
             "fps": window.fps_combo.currentText(),
-            "audio_device_desc": window.audio_device_combo.currentText(),
+            "audio_device_desc": audio_desc,
             "repeat_loop": bool(window.loop_checkbox.isChecked()),
             "is_all_playing": bool(getattr(window, "is_all_playing", True)),
         }
@@ -207,10 +212,16 @@ class AppCacheManager:
         if saved_identity and saved_identity.strip():
             cur_name = CameraCloak.get_current_name()
             if cur_name != saved_identity:
-                CameraCloak.set_name(saved_identity)
+                CameraCloak.set_name(saved_identity, broadcast_if_unchanged=False)
             window.cloak_btn.setText(f"  Identity: {saved_identity}")
 
-        # 2. Canvas Aspect Ratio & Orientation Preset
+        # 2. Canvas Aspect Ratio & Orientation Preset (block signals so resolution/fps apply once)
+        if hasattr(window, "aspect_combo"):
+            window.aspect_combo.blockSignals(True)
+        window.res_combo.blockSignals(True)
+        window.fps_combo.blockSignals(True)
+        window.loop_checkbox.blockSignals(True)
+
         saved_aspect = settings.get("aspect_ratio") or settings.get("orientation")
         if saved_aspect:
             if saved_aspect == "landscape":
@@ -218,7 +229,7 @@ class AppCacheManager:
             elif saved_aspect == "portrait":
                 saved_aspect = "9:16"
             if hasattr(window, "_set_aspect_ratio"):
-                window._set_aspect_ratio(saved_aspect)
+                window._set_aspect_ratio(saved_aspect, apply_changes=False)
             elif hasattr(window, "_set_canvas_orientation"):
                 window._set_canvas_orientation(saved_aspect)
 
@@ -242,28 +253,27 @@ class AppCacheManager:
             if idx >= 0:
                 window.fps_combo.setCurrentIndex(idx)
 
-        # Trigger resolution/fps sync to canvas
-        window._on_res_fps_changed()
+        if hasattr(window, "aspect_combo"):
+            window.aspect_combo.blockSignals(False)
+        window.res_combo.blockSignals(False)
+        window.fps_combo.blockSignals(False)
 
-        # 4. Audio Device
+        # Trigger resolution/fps sync to canvas once (skip redundant cache write during load)
+        window._on_res_fps_changed(save_cache=False)
+
+        # 5. Audio Device (saved for deferred audio population post-show, or applied immediately if populated)
         saved_audio = settings.get("audio_device_desc")
         if saved_audio:
-            idx = window.audio_device_combo.findText(saved_audio)
-            if idx < 0:
-                clean_saved = saved_audio.replace(" [Virtual Cable]", "").strip().lower()
-                for i in range(window.audio_device_combo.count()):
-                    item_txt = window.audio_device_combo.itemText(i).replace(" [Virtual Cable]", "").strip().lower()
-                    if item_txt == clean_saved or (clean_saved and (clean_saved in item_txt or item_txt in clean_saved)):
-                        idx = i
-                        break
-            if idx >= 0:
-                window.audio_device_combo.setCurrentIndex(idx)
+            window._saved_audio_device_desc = saved_audio
+            if window.audio_device_combo.count() > 0:
+                window._select_saved_audio_device(saved_audio)
 
-        # 5. Playback Loop
+        # 6. Playback Loop
         if "repeat_loop" in settings:
             window.loop_checkbox.setChecked(bool(settings["repeat_loop"]))
+        window.loop_checkbox.blockSignals(False)
 
-        # 6. Global Play/Pause State
+        # 7. Global Play/Pause State
         if "is_all_playing" in settings:
             window.is_all_playing = bool(settings["is_all_playing"])
             window._sync_play_buttons(window.is_all_playing)
@@ -306,6 +316,11 @@ class AppCacheManager:
                 default_name = file_path if item_type == "browser" else os.path.basename(file_path)
                 item_name = it_data.get("name", default_name)
 
+                item_is_playing = bool(it_data.get("is_playing", window.is_all_playing))
+                item_is_looping = bool(it_data.get("is_looping", True))
+                item_speed = float(it_data.get("playback_speed", 1.0))
+                saved_time_ms = int(it_data.get("time_ms", 0))
+
                 item = MediaItem(
                     name=item_name,
                     file_path=file_path,
@@ -317,9 +332,14 @@ class AppCacheManager:
                     browser_h=int(it_data.get("browser_h", 720)),
                     custom_css=str(it_data.get("custom_css", "")),
                     audio_device=current_audio_dev,
+                    initial_time_ms=saved_time_ms,
+                    initial_playing=item_is_playing,
+                    initial_loop=item_is_looping,
+                    initial_speed=item_speed,
+                    lazy_load=True,
                 )
 
-                # Restore exact transform properties
+                # Restore exact transform properties before lazy load hydrates frames
                 item.pos_x = float(it_data.get("pos_x", item.pos_x))
                 item.pos_y = float(it_data.get("pos_y", item.pos_y))
                 item.width = float(it_data.get("width", item.width))
@@ -329,39 +349,28 @@ class AppCacheManager:
                 item.flip_v = bool(it_data.get("flip_v", False))
                 item.visible = bool(it_data.get("visible", True))
                 item.locked = bool(it_data.get("locked", False))
-                item.is_looping = bool(it_data.get("is_looping", True))
-                item.set_loop(item.is_looping)
-
-                # Restore playback state and position
-                item_is_playing = bool(it_data.get("is_playing", window.is_all_playing))
-                item.set_playing(item_is_playing)
-                saved_time_ms = int(it_data.get("time_ms", 0))
-                if saved_time_ms > 0 and item.item_type == "video":
-                    item.seek_ms(saved_time_ms)
-                    if not item_is_playing:
-                        item.set_playing(False)
-
-                if current_audio_dev is not None:
-                    item.set_audio_device(current_audio_dev)
+                item._preserve_transform_on_load = True
 
                 scene.add_item(item)
 
-        # Restore active scene
+        # Point to saved active scene cleanly; active scene media is hydrated right after window shows
         saved_active = col.get("active_scene")
         if saved_active and saved_active in window.scene_manager.scenes:
-            window.scene_manager.set_active_scene(saved_active)
+            window.scene_manager.active_scene_name = saved_active
         elif window.scene_manager.scenes:
             first = next(iter(window.scene_manager.scenes.keys()))
-            window.scene_manager.set_active_scene(first)
+            window.scene_manager.active_scene_name = first
 
         window.scenes_list.blockSignals(False)
         window.sources_list.blockSignals(False)
+
+        active_sc = window.scene_manager.active_scene
+        window.canvas_widget.set_scene(active_sc)
 
         window._refresh_scenes_list()
         window._refresh_sources_list()
 
         # Select top item on canvas if available
-        active_sc = window.scene_manager.active_scene
         if active_sc and active_sc.items:
             window.canvas_widget.select_item(active_sc.items[-1])
         else:
