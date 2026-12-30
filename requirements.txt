@@ -1,9 +1,0 @@
-PySide6
-opencv-python
-numpy
-pillow
-psutil
-qtwebview2
-pythonnet
-pyinstaller
-

@@ -1,0 +1,181 @@
+use eframe::egui::{self, Align, Layout, Margin, RichText, vec2};
+
+use crate::ui::theme::{self, Palette};
+
+use super::MyCamApp;
+use super::types::WidgetAuditRect;
+
+impl MyCamApp {
+    pub fn show_dock_panels(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, dock_h: f32) {
+        let total_w = ui.available_width();
+        let spacing = 8.0f32;
+        let unit = ((total_w - spacing * 3.0) / 11.0).max(40.0);
+        let w_scenes = unit * 2.0;
+        let w_sources = unit * 3.0;
+        let w_transform = unit * 3.0;
+        let w_placing = (total_w - spacing * 3.0 - w_scenes - w_sources - w_transform).max(120.0);
+
+        ui.allocate_ui_with_layout(
+            vec2(total_w, dock_h),
+            Layout::left_to_right(Align::TOP),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = spacing;
+
+                self.show_scenes_panel(ui, ctx, w_scenes, dock_h);
+                self.show_sources_panel(ui, ctx, w_sources, dock_h);
+                self.show_transform_panel(ui, ctx, w_transform, dock_h);
+                self.show_placing_panel(ui, ctx, w_placing, dock_h);
+            },
+        );
+    }
+
+    pub fn show_transform_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, h: f32) {
+        let has_sel = self.selected_item().is_some();
+        let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
+            theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width((w - 20.0).max(120.0));
+                ui.set_height((h - 16.0).max(140.0));
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+
+                let icon = self.icons.sized(ctx, "maximize", 14);
+                theme::section_header_row(ui, icon, "TRANSFORM");
+
+                let lbl_w = 72.0f32;
+                let spin_w = (ui.available_width() - lbl_w - 8.0).max(80.0);
+                let mut changed = false;
+
+                let mut row_spin = |key: &str,
+                                    label: &str,
+                                    val: &mut f64,
+                                    range: std::ops::RangeInclusive<f64>,
+                                    speed: f64,
+                                    suffix: &str| {
+                    ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2(lbl_w, 26.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.label(
+                                    RichText::new(label)
+                                        .size(12.5)
+                                        .color(Palette::TEXT_SECONDARY),
+                                );
+                            },
+                        );
+                        let mut dv = egui::DragValue::new(val)
+                            .range(range)
+                            .speed(speed)
+                            .min_decimals(2)
+                            .max_decimals(2)
+                            .min_size(vec2(spin_w, 26.0));
+                        if !suffix.is_empty() {
+                            dv = dv.suffix(suffix);
+                        }
+                        let r = ui.add_enabled(has_sel, dv);
+                        if r.changed() {
+                            changed = true;
+                        }
+                        self.audit.widgets.insert(
+                            key.to_string(),
+                            WidgetAuditRect::capture(
+                                r.rect,
+                                has_sel,
+                                format!("{label} {:.2}{suffix}", *val),
+                            ),
+                        );
+                    });
+                };
+
+                row_spin("spin_x", "Pos X:", &mut self.tf_x, -4000.0..=4000.0, 10.0, "");
+                row_spin("spin_y", "Pos Y:", &mut self.tf_y, -4000.0..=4000.0, 10.0, "");
+                row_spin("spin_w", "Width:", &mut self.tf_w, 10.0..=7680.0, 20.0, "");
+                row_spin("spin_h", "Height:", &mut self.tf_h, 10.0..=4320.0, 20.0, "");
+                row_spin("spin_rot", "Rotation:", &mut self.tf_rot, 0.0..=360.0, 5.0, "°");
+
+                if changed {
+                    let (x, y, ww, hh, rot) =
+                        (self.tf_x, self.tf_y, self.tf_w, self.tf_h, self.tf_rot);
+                    if let Some(item) = self.selected_item_mut() {
+                        item.pos_x = x;
+                        item.pos_y = y;
+                        item.width = ww.max(10.0);
+                        item.height = hh.max(10.0);
+                        item.rotation = rot;
+                    }
+                    if let Some(sc) = self.scene_manager.active_scene_mut() {
+                        sc.dirty = true;
+                    }
+                }
+                self.audit.transform_values =
+                    [self.tf_x, self.tf_y, self.tf_w, self.tf_h, self.tf_rot];
+            });
+        });
+        self.audit.widgets.insert(
+            "transform_panel".into(),
+            WidgetAuditRect::capture(resp.response.rect, true, "TRANSFORM"),
+        );
+    }
+
+    pub fn show_placing_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, h: f32) {
+        let has_sel = self.selected_item().is_some();
+        let mut clicked_action: Option<&'static str> = None;
+
+        let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
+            theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
+                ui.set_width((w - 20.0).max(120.0));
+                ui.set_height((h - 16.0).max(140.0));
+                ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
+
+                let icon = self.icons.sized(ctx, "stretch", 14);
+                theme::section_header_row(ui, icon, "PLACING");
+
+                let bw = ui.available_width();
+                let buttons: [(&'static str, &'static str, &'static str); 7] = [
+                    ("btn_fit", "fit", "Fit to screen"),
+                    ("btn_stretch", "stretch", "Stretch to screen"),
+                    ("btn_center", "center", "Center to screen"),
+                    ("btn_center_h", "center-h", "Center Horizontally"),
+                    ("btn_center_v", "center-v", "Center Vertically"),
+                    ("btn_flip_h", "flip-h", "Flip Horizontal"),
+                    ("btn_flip_v", "flip-v", "Flip Vertical"),
+                ];
+
+                for (key, icon_name, label) in buttons {
+                    let ico = self.icons.sized(ctx, icon_name, 13);
+                    let r = theme::icon_text_button(
+                        ui,
+                        vec2(bw, 26.0),
+                        ico,
+                        label,
+                        false,
+                        has_sel,
+                        false,
+                    );
+                    if r.clicked() {
+                        clicked_action = Some(key);
+                    }
+                    self.audit.widgets.insert(
+                        key.into(),
+                        WidgetAuditRect::capture(r.rect, has_sel, label),
+                    );
+                }
+            });
+        });
+
+        self.audit.widgets.insert(
+            "placing_panel".into(),
+            WidgetAuditRect::capture(resp.response.rect, true, "PLACING"),
+        );
+
+        match clicked_action {
+            Some("btn_fit") => self.fit_selected(),
+            Some("btn_stretch") => self.stretch_selected(),
+            Some("btn_center") => self.center_selected(),
+            Some("btn_center_h") => self.center_h_selected(),
+            Some("btn_center_v") => self.center_v_selected(),
+            Some("btn_flip_h") => self.flip_h_selected(),
+            Some("btn_flip_v") => self.flip_v_selected(),
+            _ => {}
+        }
+    }
+}

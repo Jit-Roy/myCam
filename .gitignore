@@ -31,6 +31,10 @@ ehthumbs.db
 Desktop.ini
 .DS_Store
 
+# Rust / Cargo build outputs
+target/
+**/*.rs.bk
+
 # Temporary files & logs
 *.log
 *.tmp

@@ -1,0 +1,377 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eframe::egui;
+
+use mycam::core::app_cache::{AppCacheManager, AppState, SettingsStateData, WindowStateData};
+use mycam::core::media_item::{
+    FrameBuffer, ItemType, MediaItem, MediaStatus, SPEED_PRESETS, render_placeholder_frame,
+};
+use mycam::core::scene_model::{Scene, SceneCollectionDict, SceneManager};
+use mycam::core::virtualcam_ipc::colorspace::{bgr_to_nv12, fit_image_to_canvas};
+use mycam::ui::main_window::types::{
+    ASPECT_PRESETS, MyCamAppConfig, format_duration_hms, format_speed_label,
+};
+use mycam::ui::main_window::MyCamApp;
+
+fn make_temp_dir(tag: &str) -> PathBuf {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let p = std::env::temp_dir().join(format!("mycam_test_{tag}_{}_{ts}", std::process::id()));
+    let _ = fs::create_dir_all(&p);
+    p
+}
+
+fn create_test_png(dir: &PathBuf, name: &str, w: u32, h: u32, rgba: [u8; 4]) -> PathBuf {
+    let p = dir.join(name);
+    let img = image::RgbaImage::from_pixel(w, h, image::Rgba(rgba));
+    img.save(&p).expect("save test png");
+    p
+}
+
+#[test]
+fn test_core_framebuffer_and_nv12_colorspace() {
+    let mut rgba = Vec::with_capacity(64 * 64 * 4);
+    for _ in 0..(64 * 64) {
+        rgba.extend_from_slice(&[200, 100, 50, 255]);
+    }
+    let fb = FrameBuffer::from_rgba(64, 64, rgba);
+    assert_eq!(fb.bgr.len(), 64 * 64 * 3);
+    assert_eq!(&fb.bgr[0..3], &[50, 100, 200]);
+
+    let fitted = fit_image_to_canvas(&fb.bgr, 64, 64, 128, 72);
+    assert_eq!(fitted.len(), 128 * 72 * 3);
+
+    let nv12 = bgr_to_nv12(&fitted, 128, 72);
+    assert_eq!(nv12.len(), (128 * 72 * 3) / 2);
+}
+
+#[test]
+fn test_core_missing_placeholder_and_relink_preserves_transform() {
+    let tmp = make_temp_dir("relink");
+    let valid_img = create_test_png(&tmp, "ok.png", 320, 180, [10, 200, 40, 255]);
+
+    // Missing photo path renders centered placeholder and flags is_missing
+    let mut item = MediaItem::new(
+        "Missing Photo",
+        tmp.join("does_not_exist.png").to_string_lossy().as_ref(),
+        ItemType::Photo,
+        1280,
+        720,
+        1280,
+        720,
+        String::new(),
+        None,
+        0,
+        true,
+        true,
+        1.5,
+        false,
+    );
+    assert!(item.is_missing);
+    assert_eq!(item.media_status, MediaStatus::Missing);
+
+    let ph = render_placeholder_frame("Video Missing / Offline", 640, 360);
+    assert_eq!(ph.width, 640);
+    assert_eq!(ph.height, 360);
+    let has_red_text_px = ph
+        .rgba
+        .chunks_exact(4)
+        .any(|c| c[0] > 180 && c[1] < 40 && c[2] < 40);
+    assert!(has_red_text_px, "Expected centered red warning text pixels");
+
+    // Set custom transform before relinking
+    item.pos_x = 123.0;
+    item.pos_y = 77.0;
+    item.width = 444.0;
+    item.height = 222.0;
+    item.rotation = 33.0;
+    item.flip_h = true;
+
+    let ok = item.relink_file(valid_img.to_string_lossy().as_ref(), true);
+    assert!(ok);
+    assert!(!item.is_missing);
+    assert_eq!(item.media_status, MediaStatus::Loaded);
+    assert_eq!(item.name, "ok.png");
+    assert!((item.pos_x - 123.0).abs() < 1e-6);
+    assert!((item.pos_y - 77.0).abs() < 1e-6);
+    assert!((item.width - 444.0).abs() < 1e-6);
+    assert!((item.height - 222.0).abs() < 1e-6);
+    assert!((item.rotation - 33.0).abs() < 1e-6);
+    assert!(item.flip_h);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_core_scene_manager_natural_sort_and_composite() {
+    let tmp = make_temp_dir("scenes");
+    let img_path = create_test_png(&tmp, "layer.png", 100, 100, [255, 0, 0, 255]);
+
+    let mut mgr = SceneManager::new();
+    mgr.create_scene(Some("Scene 10"), false);
+    mgr.create_scene(Some("Scene 2"), false);
+    mgr.create_scene(Some("Scene 1"), true);
+    assert_eq!(mgr.ordered_names, vec!["Scene 1", "Scene 2", "Scene 10"]);
+    assert_eq!(mgr.active_scene_name.as_deref(), Some("Scene 1"));
+    assert_eq!(mgr.get_next_scene_name(), "Scene 3");
+
+    let mut sc = Scene::new("CompositorTest");
+    let mut item = MediaItem::new(
+        "red_box",
+        img_path.to_string_lossy().as_ref(),
+        ItemType::Photo,
+        640,
+        360,
+        640,
+        360,
+        String::new(),
+        None,
+        0,
+        true,
+        true,
+        1.0,
+        false,
+    );
+    item.pos_x = 10.0;
+    item.pos_y = 10.0;
+    item.width = 100.0;
+    item.height = 100.0;
+    item.rotation = 45.0;
+    let id1 = sc.add_item(item);
+
+    let mut item2 = MediaItem::new(
+        "top_box",
+        img_path.to_string_lossy().as_ref(),
+        ItemType::Photo,
+        640,
+        360,
+        640,
+        360,
+        String::new(),
+        None,
+        0,
+        true,
+        true,
+        1.0,
+        false,
+    );
+    item2.flip_v = true;
+    let id2 = sc.add_item(item2);
+
+    assert!(sc.move_down(id2));
+    assert_eq!(sc.items[0].id, id2);
+    assert!(sc.move_up(id2));
+    assert_eq!(sc.items[1].id, id2);
+    sc.move_to_bottom(id2);
+    assert_eq!(sc.items[0].id, id2);
+    sc.move_to_top(id2);
+    assert_eq!(sc.items[1].id, id2);
+    assert_eq!(sc.find_item(id1).unwrap().name, "red_box");
+
+    let bgr = sc.composite(640, 360);
+    assert_eq!(bgr.len(), 640 * 360 * 3);
+    assert!(bgr.chunks_exact(3).any(|c| c[2] > 200));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_core_app_cache_roundtrip_isolated_dir() {
+    let tmp = make_temp_dir("cache");
+    let mgr = AppCacheManager::new(Some(tmp.clone()));
+    let state = AppState {
+        version: AppCacheManager::VERSION,
+        window: WindowStateData {
+            x: 120,
+            y: 80,
+            width: 1120,
+            height: 740,
+            is_maximized: false,
+        },
+        settings: SettingsStateData {
+            camera_identity: Some("Integrated HD Camera".to_string()),
+            aspect_ratio: Some("16:9".to_string()),
+            orientation: Some("Landscape".to_string()),
+            resolution: Some("1280x720".to_string()),
+            fps: Some("30 FPS".to_string()),
+            audio_device_desc: Some("Default Output Device".to_string()),
+            repeat_loop: true,
+            is_all_playing: false,
+        },
+        scene_collection: SceneCollectionDict {
+            active_scene: Some("Scene 1".to_string()),
+            scenes: vec![],
+        },
+    };
+    assert!(mgr.save_state(&state));
+    let loaded = mgr.load_state().expect("load state back");
+    assert_eq!(loaded.settings.camera_identity.as_deref(), Some("Integrated HD Camera"));
+    assert_eq!(loaded.settings.resolution.as_deref(), Some("1280x720"));
+    assert!(!loaded.settings.is_all_playing);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+fn step_app_frames(ctx: &egui::Context, app: &mut MyCamApp, count: usize) {
+    for _ in 0..count {
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1120.0, 740.0),
+        ));
+        let mut out = ctx.run_ui(raw, |ui| {
+            app.render_ui(ui);
+        });
+        out.textures_delta.clear();
+    }
+}
+
+#[test]
+fn test_ui_full_layout_buttons_placing_and_missing_state() {
+    let tmp = make_temp_dir("ui_full");
+    let valid_img = create_test_png(&tmp, "demo_sample.png", 400, 300, [80, 140, 220, 255]);
+
+    let ctx = egui::Context::default();
+    let cfg = MyCamAppConfig {
+        config_dir: Some(tmp.clone()),
+        enable_vcam_ipc: false,
+        enable_registry_writes: false,
+        enable_persistence: false,
+        ..Default::default()
+    };
+    let mut app = MyCamApp::new(&ctx, cfg);
+    app.add_media_file_path(valid_img.to_string_lossy().as_ref());
+    step_app_frames(&ctx, &mut app, 3);
+
+    // Verify all core UI elements & button labels rendered with positive non-zero geometry
+    let expected_widgets = [
+        "titlebar",
+        "titlebar_min_btn",
+        "titlebar_max_btn",
+        "titlebar_close_btn",
+        "status_badge",
+        "controls_panel",
+        "vcam_toggle_btn",
+        "cloak_btn",
+        "audio_device_combo",
+        "aspect_combo",
+        "res_combo",
+        "fps_combo",
+        "media_play_btn",
+        "media_restart_btn",
+        "media_back10_btn",
+        "seek_slider",
+        "media_fwd10_btn",
+        "speed_combo",
+        "time_label",
+        "loop_checkbox",
+        "scenes_panel",
+        "add_scene_btn",
+        "remove_scene_btn",
+        "sources_panel",
+        "add_media_btn",
+        "add_url_btn",
+        "remove_source_btn",
+        "move_up_btn",
+        "move_down_btn",
+        "vis_toggle_btn",
+        "transform_panel",
+        "spin_x",
+        "spin_y",
+        "spin_w",
+        "spin_h",
+        "spin_rot",
+        "placing_panel",
+        "btn_fit",
+        "btn_stretch",
+        "btn_center",
+        "btn_center_h",
+        "btn_center_v",
+        "btn_flip_h",
+        "btn_flip_v",
+    ];
+    for key in expected_widgets {
+        let w = app
+            .audit
+            .widgets
+            .get(key)
+            .unwrap_or_else(|| panic!("Missing widget in audit snapshot: {key}"));
+        assert!(w.visible && w.width > 0.0 && w.height > 0.0, "Zero rect for {key}: {w:?}");
+    }
+
+    assert_eq!(app.audit.status_badge, "OFFLINE");
+    assert_eq!(app.audit.widgets["vcam_toggle_btn"].text, "Start Virtual Camera");
+    assert_eq!(app.audit.media_bar_page, "transport");
+    assert_eq!(app.audit.speed_label, "1x");
+    assert_eq!(app.audit.time_label, "00:00:00 / 00:00:00");
+    assert!(app.audit.loop_checked);
+    assert_eq!(ASPECT_PRESETS.len(), 5);
+    assert_eq!(SPEED_PRESETS.len(), 9);
+    assert_eq!(format_speed_label(1.0), "1x");
+    assert_eq!(format_speed_label(0.25), "0.25x");
+    assert_eq!(format_duration_hms(3_723_000), "01:02:03");
+
+    // Toggle Virtual Cam -> verify LIVE status badge & button text flip
+    app.toggle_virtual_camera();
+    step_app_frames(&ctx, &mut app, 2);
+    assert_eq!(app.audit.status_badge, "LIVE");
+    assert_eq!(app.audit.widgets["vcam_toggle_btn"].text, "Stop Virtual Camera");
+
+    // Test every Placing operation on selected item
+    app.stretch_selected();
+    let it = app.selected_item().unwrap();
+    assert!((it.width - 1280.0).abs() < 1e-3 && (it.height - 720.0).abs() < 1e-3);
+    assert!((it.pos_x - 0.0).abs() < 1e-3 && (it.pos_y - 0.0).abs() < 1e-3);
+
+    app.fit_selected();
+    let it = app.selected_item().unwrap();
+    assert!((it.width - 960.0).abs() < 1.0 && (it.height - 720.0).abs() < 1.0);
+
+    app.flip_h_selected();
+    app.flip_v_selected();
+    let it = app.selected_item().unwrap();
+    assert!(it.flip_h && it.flip_v);
+
+    // Add a missing video item -> verify Media Bar switches cleanly to Missing Media Strip
+    app.add_media_file_path("Z:/nonexistent_dir/missing_clip.mp4");
+    step_app_frames(&ctx, &mut app, 2);
+    assert_eq!(app.audit.media_bar_page, "missing");
+    assert!(app.audit.missing_label_text.starts_with("Missing: "));
+    assert_eq!(app.audit.widgets["missing_relink_btn"].text, "Update File Path...");
+    assert_eq!(app.audit.widgets["missing_remove_btn"].text, "Remove");
+    assert!(app.audit.sources[0].contains("(Missing)"));
+
+    // Verify all 3 modal dialogs + speed presets + scene management + placing helpers
+    app.set_speed_index(0); // 0.25x
+    assert_eq!(app.speed_index, 0);
+    app.add_scene();
+    assert_eq!(app.scene_manager.ordered_names.len(), 2);
+    app.switch_scene("Scene 1");
+    app.center_h_selected();
+    app.center_v_selected();
+    app.center_selected();
+
+    // Open and close MediaPropertiesDialog, BrowserPropertiesDialog, CloakDialog in headless egui
+    if let Some(id) = app.video_canvas.selected_item_id {
+        app.open_properties_for_item(id);
+        assert!(app.media_dialog.is_open);
+        step_app_frames(&ctx, &mut app, 2);
+        app.media_dialog.is_open = false;
+    }
+
+    app.browser_dialog.open_new();
+    assert!(app.browser_dialog.is_open);
+    step_app_frames(&ctx, &mut app, 2);
+    app.browser_dialog.is_open = false;
+
+    app.cloak_dialog.open("HD Pro Webcam C920", vec![]);
+    assert!(app.cloak_dialog.is_open);
+    step_app_frames(&ctx, &mut app, 2);
+    app.cloak_dialog.is_open = false;
+
+    let _ = fs::remove_dir_all(&tmp);
+}

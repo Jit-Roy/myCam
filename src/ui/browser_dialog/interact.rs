@@ -1,0 +1,201 @@
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+use crate::core::media_item::FrameBuffer;
+
+use super::DEFAULT_CSS;
+use super::webview_host::run_webview_thread;
+
+pub const WM_APP_CMD: u32 = WM_APP + 10;
+
+pub enum BrowserCmd {
+    ShowInteract,
+    HideInteract,
+    Navigate(String),
+    InjectCss(String),
+    UpdateSettings {
+        url: String,
+        width: i32,
+        height: i32,
+        custom_css: String,
+    },
+    SetAudioDevice(String),
+    SetMuted(bool),
+    Destroy,
+}
+
+pub struct BrowserInteractDialog {
+    pub is_open: bool,
+    pub name: String,
+    pub url: String,
+    pub render_w: i32,
+    pub render_h: i32,
+    pub custom_css: String,
+    pub audio_device_name: Option<String>,
+    pub muted: bool,
+
+    latest_frame: Arc<Mutex<Option<FrameBuffer>>>,
+    navigated_url: Arc<Mutex<Option<String>>>,
+    screencast_active_flag: Arc<AtomicBool>,
+    interact_open_flag: Arc<AtomicBool>,
+    cmd_tx: Option<mpsc::Sender<BrowserCmd>>,
+    thread_hwnd: Arc<Mutex<Option<isize>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl BrowserInteractDialog {
+    pub fn new(
+        name: &str,
+        url: &str,
+        width: i32,
+        height: i32,
+        audio_device_name: Option<&str>,
+    ) -> Self {
+        let latest_frame = Arc::new(Mutex::new(None));
+        let navigated_url = Arc::new(Mutex::new(None));
+        let screencast_active_flag = Arc::new(AtomicBool::new(false));
+        let interact_open_flag = Arc::new(AtomicBool::new(false));
+        let thread_hwnd = Arc::new(Mutex::new(None));
+
+        let (cmd_tx, cmd_rx) = mpsc::channel::<BrowserCmd>();
+
+        let t_name = name.to_string();
+        let t_url = url.to_string();
+        let t_w = width.clamp(100, 7680);
+        let t_h = height.clamp(100, 4320);
+        let t_audio = audio_device_name.map(|s| s.to_string());
+
+        let f_clone = Arc::clone(&latest_frame);
+        let n_clone = Arc::clone(&navigated_url);
+        let s_clone = Arc::clone(&screencast_active_flag);
+        let o_clone = Arc::clone(&interact_open_flag);
+        let h_clone = Arc::clone(&thread_hwnd);
+
+        let worker = std::thread::Builder::new()
+            .name(format!("mycam-webview-{}", name))
+            .spawn(move || {
+                run_webview_thread(
+                    t_name, t_url, t_w, t_h, t_audio, cmd_rx, f_clone, n_clone, s_clone, o_clone,
+                    h_clone,
+                );
+            })
+            .ok();
+
+        Self {
+            is_open: false,
+            name: name.to_string(),
+            url: url.to_string(),
+            render_w: t_w,
+            render_h: t_h,
+            custom_css: DEFAULT_CSS.to_string(),
+            audio_device_name: audio_device_name.map(|s| s.to_string()),
+            muted: false,
+            latest_frame,
+            navigated_url,
+            screencast_active_flag,
+            interact_open_flag,
+            cmd_tx: Some(cmd_tx),
+            thread_hwnd,
+            worker,
+        }
+    }
+
+    fn send_cmd(&self, cmd: BrowserCmd) {
+        if let Some(ref tx) = self.cmd_tx {
+            let _ = tx.send(cmd);
+        }
+        if let Ok(guard) = self.thread_hwnd.lock()
+            && let Some(raw_hwnd) = *guard
+        {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw_hwnd as *mut c_void)),
+                    WM_APP_CMD,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    pub fn inject_css(&mut self, css: &str) {
+        self.custom_css = css.to_string();
+        self.send_cmd(BrowserCmd::InjectCss(css.to_string()));
+    }
+
+    pub fn take_navigated_url(&mut self) -> Option<String> {
+        if let Ok(mut guard) = self.navigated_url.lock() {
+            return guard.take();
+        }
+        None
+    }
+
+    pub fn screencast_active(&self) -> bool {
+        self.screencast_active_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn request_frame_capture(&mut self) -> Option<FrameBuffer> {
+        self.is_open = self.interact_open_flag.load(Ordering::Relaxed);
+        if let Ok(mut guard) = self.latest_frame.lock() {
+            return guard.take();
+        }
+        None
+    }
+
+    pub fn set_audio_device(&mut self, device_desc: &str) {
+        self.audio_device_name = Some(device_desc.to_string());
+        self.send_cmd(BrowserCmd::SetAudioDevice(device_desc.to_string()));
+    }
+
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.send_cmd(BrowserCmd::SetMuted(muted));
+    }
+
+    pub fn show_interact(&mut self) {
+        self.is_open = true;
+        self.interact_open_flag.store(true, Ordering::Relaxed);
+        self.send_cmd(BrowserCmd::ShowInteract);
+    }
+
+    pub fn hide_interact(&mut self) {
+        self.is_open = false;
+        self.interact_open_flag.store(false, Ordering::Relaxed);
+        self.send_cmd(BrowserCmd::HideInteract);
+    }
+
+    pub fn update_settings(&mut self, url: &str, w: i32, h: i32, custom_css: &str) {
+        self.url = url.to_string();
+        self.render_w = w.clamp(100, 7680);
+        self.render_h = h.clamp(100, 4320);
+        self.custom_css = custom_css.to_string();
+        self.send_cmd(BrowserCmd::UpdateSettings {
+            url: self.url.clone(),
+            width: self.render_w,
+            height: self.render_h,
+            custom_css: self.custom_css.clone(),
+        });
+    }
+
+    pub fn destroy_dialog(&mut self) {
+        self.is_open = false;
+        self.send_cmd(BrowserCmd::Destroy);
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
+        self.cmd_tx = None;
+    }
+}
+
+impl Drop for BrowserInteractDialog {
+    fn drop(&mut self) {
+        if self.worker.is_some() {
+            self.destroy_dialog();
+        }
+    }
+}
