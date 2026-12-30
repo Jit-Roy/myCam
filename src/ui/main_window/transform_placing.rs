@@ -40,8 +40,9 @@ impl MyCamApp {
                 let icon = self.icons.sized(ctx, "maximize", 14);
                 theme::section_header_row(ui, icon, "TRANSFORM");
 
-                let lbl_w = 72.0f32;
-                let spin_w = (ui.available_width() - lbl_w - 8.0).max(80.0);
+                let lbl_w = 64.0f32;
+                let spin_w =
+                    (ui.available_width() - lbl_w - ui.spacing().item_spacing.x).max(80.0);
                 let mut changed = false;
 
                 let mut row_spin = |key: &str,
@@ -55,6 +56,7 @@ impl MyCamApp {
                             vec2(lbl_w, 26.0),
                             Layout::left_to_right(Align::Center),
                             |ui| {
+                                ui.set_min_size(vec2(lbl_w, 26.0));
                                 ui.label(
                                     RichText::new(label)
                                         .size(12.5)
@@ -71,7 +73,9 @@ impl MyCamApp {
                         if !suffix.is_empty() {
                             dv = dv.suffix(suffix);
                         }
-                        let r = ui.add_enabled(has_sel, dv);
+                        let r = ui
+                            .add_enabled_ui(has_sel, |ui| ui.add_sized(vec2(spin_w, 26.0), dv))
+                            .inner;
                         if r.changed() {
                             changed = true;
                         }

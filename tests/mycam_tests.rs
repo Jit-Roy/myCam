@@ -303,6 +303,16 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
         assert!(w.visible && w.width > 0.0 && w.height > 0.0, "Zero rect for {key}: {w:?}");
     }
 
+    // All 5 TRANSFORM inputs must align cleanly on the same X column and width
+    let spin_x = &app.audit.widgets["spin_x"];
+    for key in ["spin_y", "spin_w", "spin_h", "spin_rot"] {
+        let s = &app.audit.widgets[key];
+        assert!(
+            (s.x - spin_x.x).abs() < 0.5 && (s.width - spin_x.width).abs() < 0.5,
+            "Misaligned {key}: {s:?} vs spin_x: {spin_x:?}"
+        );
+    }
+
     assert_eq!(app.audit.status_badge, "OFFLINE");
     assert_eq!(app.audit.widgets["vcam_toggle_btn"].text, "Start Virtual Camera");
     assert_eq!(app.audit.media_bar_page, "transport");
