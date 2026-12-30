@@ -99,23 +99,14 @@ impl MyCamApp {
                                 ui.allocate_exact_size(vec2(row_w, 26.0), Sense::click());
 
                             if is_sel || row_resp.hovered() {
-                                ui.painter().rect(
+                                ui.painter().rect_filled(
                                     row_rect,
-                                    CornerRadius::same(4),
+                                    CornerRadius::same(3),
                                     if is_sel {
                                         Palette::LIST_SEL_BG
                                     } else {
                                         Palette::LIST_HOVER_BG
                                     },
-                                    eframe::egui::Stroke::new(
-                                        1.0,
-                                        if is_sel {
-                                            Palette::HOVER_BORDER
-                                        } else {
-                                            Palette::CARD_BORDER
-                                        },
-                                    ),
-                                    eframe::egui::StrokeKind::Inside,
                                 );
                             }
 

@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, Layout, Margin, RichText, vec2};
+use eframe::egui::{self, Align, CornerRadius, FontFamily, FontId, Layout, Margin, RichText, Stroke, vec2};
 
 use crate::ui::theme::{self, Palette};
 
@@ -60,25 +60,45 @@ impl MyCamApp {
                                 ui.label(
                                     RichText::new(label)
                                         .size(12.5)
-                                        .color(Palette::TEXT_SECONDARY),
+                                        .color(Palette::TEXT_PRIMARY),
                                 );
                             },
                         );
-                        let mut dv = egui::DragValue::new(val)
-                            .range(range)
-                            .speed(speed)
-                            .min_decimals(2)
-                            .max_decimals(2)
-                            .min_size(vec2(spin_w, 26.0));
-                        if !suffix.is_empty() {
-                            dv = dv.suffix(suffix);
-                        }
-                        let r = ui
-                            .add_enabled_ui(has_sel, |ui| ui.add_sized(vec2(spin_w, 26.0), dv))
-                            .inner;
-                        if r.changed() {
-                            changed = true;
-                        }
+                        let r = if has_sel {
+                            let mut dv = egui::DragValue::new(val)
+                                .range(range)
+                                .speed(speed)
+                                .min_decimals(2)
+                                .max_decimals(2)
+                                .min_size(vec2(spin_w, 26.0));
+                            if !suffix.is_empty() {
+                                dv = dv.suffix(suffix);
+                            }
+                            let resp = ui.add_sized(vec2(spin_w, 26.0), dv);
+                            if resp.changed() {
+                                changed = true;
+                            }
+                            resp
+                        } else {
+                            let (box_rect, resp) =
+                                ui.allocate_exact_size(vec2(spin_w, 26.0), egui::Sense::hover());
+                            ui.painter().rect(
+                                box_rect,
+                                CornerRadius::same(4),
+                                Palette::SURFACE_BG,
+                                Stroke::new(1.0, Palette::INPUT_BORDER),
+                                egui::StrokeKind::Inside,
+                            );
+                            let txt = format!("{:.2}{suffix}", *val);
+                            ui.painter().text(
+                                box_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                txt,
+                                FontId::new(12.5, FontFamily::Proportional),
+                                Palette::TEXT_WHITE,
+                            );
+                            resp
+                        };
                         self.audit.widgets.insert(
                             key.to_string(),
                             WidgetAuditRect::capture(
@@ -121,7 +141,6 @@ impl MyCamApp {
     }
 
     pub fn show_placing_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, h: f32) {
-        let has_sel = self.selected_item().is_some();
         let mut clicked_action: Option<&'static str> = None;
 
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
@@ -134,6 +153,8 @@ impl MyCamApp {
                 theme::section_header_row(ui, icon, "PLACING");
 
                 let bw = ui.available_width();
+                let btn_gap = 3.0f32;
+                let btn_h = ((ui.available_height() - btn_gap * 6.0) / 7.0).max(25.0);
                 let buttons: [(&'static str, &'static str, &'static str); 7] = [
                     ("btn_fit", "fit", "Fit to screen"),
                     ("btn_stretch", "stretch", "Stretch to screen"),
@@ -148,11 +169,11 @@ impl MyCamApp {
                     let ico = self.icons.sized(ctx, icon_name, 13);
                     let r = theme::icon_text_button(
                         ui,
-                        vec2(bw, 26.0),
+                        vec2(bw, btn_h),
                         ico,
                         label,
                         false,
-                        has_sel,
+                        true,
                         false,
                     );
                     if r.clicked() {
@@ -160,7 +181,7 @@ impl MyCamApp {
                     }
                     self.audit.widgets.insert(
                         key.into(),
-                        WidgetAuditRect::capture(r.rect, has_sel, label),
+                        WidgetAuditRect::capture(r.rect, true, label),
                     );
                 }
             });

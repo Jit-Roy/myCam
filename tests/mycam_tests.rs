@@ -303,6 +303,16 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
         assert!(w.visible && w.width > 0.0 && w.height > 0.0, "Zero rect for {key}: {w:?}");
     }
 
+    // CONTROLS & OUTPUT card top aligns horizontally with OFFLINE status badge top
+    let badge_w = &app.audit.widgets["status_badge"];
+    let ctrl_w = &app.audit.widgets["controls_panel"];
+    assert!(
+        (ctrl_w.y - badge_w.y).abs() < 1.0,
+        "Expected controls_panel top ({}) to align with status_badge top ({})",
+        ctrl_w.y,
+        badge_w.y
+    );
+
     // All 5 TRANSFORM inputs must align cleanly on the same X column and width
     let spin_x = &app.audit.widgets["spin_x"];
     for key in ["spin_y", "spin_w", "spin_h", "spin_rot"] {

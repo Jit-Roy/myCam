@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, Margin, RichText, vec2};
 
 use crate::core::camera_cloak::CameraCloak;
-use crate::ui::theme::{self, Palette};
+use crate::ui::theme::{self, ButtonStyle, Palette};
 
 use super::MyCamApp;
 use super::types::{ASPECT_PRESETS, FPS_OPTIONS, WidgetAuditRect};
@@ -27,11 +27,12 @@ impl MyCamApp {
                         ("Start Virtual Camera", "camera")
                     };
                     let vcam_icon = self.icons.sized(ctx, vcam_icon_name, 16);
-                    let vcam_resp = theme::icon_text_button(
+                    let vcam_resp = theme::styled_icon_text_button(
                         ui,
                         vec2(ui.available_width(), 38.0),
                         vcam_icon,
                         vcam_text,
+                        ButtonStyle::Primary,
                         self.is_live,
                         true,
                         false,
@@ -47,11 +48,12 @@ impl MyCamApp {
                     let cloak_label =
                         format!("Identity: {}", theme::elide_right(&self.camera_identity, 26));
                     let shield_icon = self.icons.sized(ctx, "shield", 14);
-                    let cloak_resp = theme::icon_text_button(
+                    let cloak_resp = theme::styled_icon_text_button(
                         ui,
                         vec2(ui.available_width(), 32.0),
                         shield_icon,
                         &cloak_label,
+                        ButtonStyle::Identity,
                         false,
                         true,
                         false,
@@ -77,8 +79,9 @@ impl MyCamApp {
 
                     ui.label(
                         RichText::new("Audio Output Device:")
-                            .size(12.0)
-                            .color(Palette::TEXT_SECONDARY),
+                            .size(11.5)
+                            .strong()
+                            .color(Palette::TEXT_MUTED),
                     );
                     let cur_audio_label = self
                         .audio_devices
@@ -86,10 +89,14 @@ impl MyCamApp {
                         .map(|d| theme::elide_right(&d.display_label, 38))
                         .unwrap_or_else(|| "Default Output Device".to_string());
                     let audio_w = ui.available_width();
-                    let audio_combo = egui::ComboBox::from_id_salt("audio_device_combo")
-                        .width(audio_w)
-                        .selected_text(cur_audio_label.clone())
-                        .show_ui(ui, |ui| {
+                    let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                    let audio_resp = theme::styled_combo(
+                        ui,
+                        "audio_device_combo",
+                        vec2(audio_w, 30.0),
+                        &cur_audio_label,
+                        chevron,
+                        |ui| {
                             let mut changed_idx = None;
                             for (i, dev) in self.audio_devices.iter().enumerate() {
                                 if ui
@@ -111,24 +118,30 @@ impl MyCamApp {
                                     }
                                 }
                             }
-                        });
+                        },
+                    );
                     self.audit.widgets.insert(
                         "audio_device_combo".into(),
-                        WidgetAuditRect::capture(audio_combo.response.rect, true, cur_audio_label),
+                        WidgetAuditRect::capture(audio_resp.rect, true, cur_audio_label),
                     );
 
                     ui.label(
                         RichText::new("Aspect Ratio:")
-                            .size(12.0)
-                            .color(Palette::TEXT_SECONDARY),
+                            .size(11.5)
+                            .strong()
+                            .color(Palette::TEXT_MUTED),
                     );
                     let cur_aspect_label = ASPECT_PRESETS[self.aspect_index].label;
                     let aspect_w = ui.available_width();
                     let mut new_aspect_idx = None;
-                    let aspect_combo = egui::ComboBox::from_id_salt("aspect_combo")
-                        .width(aspect_w)
-                        .selected_text(cur_aspect_label)
-                        .show_ui(ui, |ui| {
+                    let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                    let aspect_resp = theme::styled_combo(
+                        ui,
+                        "aspect_combo",
+                        vec2(aspect_w, 30.0),
+                        cur_aspect_label,
+                        chevron,
+                        |ui| {
                             for (i, preset) in ASPECT_PRESETS.iter().enumerate() {
                                 if ui
                                     .selectable_label(i == self.aspect_index, preset.label)
@@ -137,7 +150,8 @@ impl MyCamApp {
                                     new_aspect_idx = Some(i);
                                 }
                             }
-                        });
+                        },
+                    );
                     if let Some(i) = new_aspect_idx {
                         self.aspect_index = i;
                         let count = ASPECT_PRESETS[i].resolutions.len();
@@ -149,11 +163,7 @@ impl MyCamApp {
                     self.audit.aspect_key = ASPECT_PRESETS[self.aspect_index].key.to_string();
                     self.audit.widgets.insert(
                         "aspect_combo".into(),
-                        WidgetAuditRect::capture(
-                            aspect_combo.response.rect,
-                            true,
-                            cur_aspect_label,
-                        ),
+                        WidgetAuditRect::capture(aspect_resp.rect, true, cur_aspect_label),
                     );
 
                     ui.horizontal(|ui| {
@@ -170,17 +180,22 @@ impl MyCamApp {
                         let (cw, ch) = res_list[self.res_index];
                         let res_label = format!("{cw} x {ch} ({aspect_key})");
                         let mut new_res = None;
-                        let res_combo = egui::ComboBox::from_id_salt("res_combo")
-                            .width(res_w)
-                            .selected_text(res_label.clone())
-                            .show_ui(ui, |ui| {
+                        let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                        let res_resp = theme::styled_combo(
+                            ui,
+                            "res_combo",
+                            vec2(res_w, 30.0),
+                            &res_label,
+                            chevron,
+                            |ui| {
                                 for (i, &(w, h)) in res_list.iter().enumerate() {
                                     let lbl = format!("{w} x {h} ({aspect_key})");
                                     if ui.selectable_label(i == self.res_index, lbl).clicked() {
                                         new_res = Some(i);
                                     }
                                 }
-                            });
+                            },
+                        );
                         if let Some(i) = new_res {
                             self.res_index = i;
                             self.apply_output_resolution();
@@ -188,10 +203,14 @@ impl MyCamApp {
 
                         let fps_label = format!("{} FPS", self.fps);
                         let mut new_fps = None;
-                        let fps_combo = egui::ComboBox::from_id_salt("fps_combo")
-                            .width(fps_w)
-                            .selected_text(fps_label.clone())
-                            .show_ui(ui, |ui| {
+                        let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                        let fps_resp = theme::styled_combo(
+                            ui,
+                            "fps_combo",
+                            vec2(fps_w, 30.0),
+                            &fps_label,
+                            chevron,
+                            |ui| {
                                 for &f in FPS_OPTIONS {
                                     if ui
                                         .selectable_label(f == self.fps, format!("{f} FPS"))
@@ -200,7 +219,8 @@ impl MyCamApp {
                                         new_fps = Some(f);
                                     }
                                 }
-                            });
+                            },
+                        );
                         if let Some(f) = new_fps {
                             self.fps = f;
                             self.apply_output_resolution();
@@ -211,11 +231,11 @@ impl MyCamApp {
                         self.audit.fps = self.fps;
                         self.audit.widgets.insert(
                             "res_combo".into(),
-                            WidgetAuditRect::capture(res_combo.response.rect, true, res_label),
+                            WidgetAuditRect::capture(res_resp.rect, true, res_label),
                         );
                         self.audit.widgets.insert(
                             "fps_combo".into(),
-                            WidgetAuditRect::capture(fps_combo.response.rect, true, fps_label),
+                            WidgetAuditRect::capture(fps_resp.rect, true, fps_label),
                         );
                     });
                 });

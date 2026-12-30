@@ -123,7 +123,7 @@ impl MyCamApp {
 
     pub fn fit_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             let aspect = if item.native_height > 0 {
                 item.native_width as f64 / item.native_height as f64
             } else if item.height > 1.0 {
@@ -149,7 +149,7 @@ impl MyCamApp {
 
     pub fn stretch_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.pos_x = 0.0;
             item.pos_y = 0.0;
             item.width = cw;
@@ -163,7 +163,7 @@ impl MyCamApp {
 
     pub fn center_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.pos_x = (cw - item.width) * 0.5;
             item.pos_y = (ch - item.height) * 0.5;
         }
@@ -175,7 +175,7 @@ impl MyCamApp {
 
     pub fn center_h_selected(&mut self) {
         let cw = self.canvas_w as f64;
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.pos_x = (cw - item.width) * 0.5;
         }
         if let Some(sc) = self.scene_manager.active_scene_mut() {
@@ -186,7 +186,7 @@ impl MyCamApp {
 
     pub fn center_v_selected(&mut self) {
         let ch = self.canvas_h as f64;
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.pos_y = (ch - item.height) * 0.5;
         }
         if let Some(sc) = self.scene_manager.active_scene_mut() {
@@ -196,7 +196,7 @@ impl MyCamApp {
     }
 
     pub fn flip_h_selected(&mut self) {
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.flip_h = !item.flip_h;
         }
         if let Some(sc) = self.scene_manager.active_scene_mut() {
@@ -205,7 +205,7 @@ impl MyCamApp {
     }
 
     pub fn flip_v_selected(&mut self) {
-        if let Some(item) = self.selected_item_mut() {
+        if let Some(item) = self.target_transform_item_mut() {
             item.flip_v = !item.flip_v;
         }
         if let Some(sc) = self.scene_manager.active_scene_mut() {

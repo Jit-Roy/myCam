@@ -33,7 +33,7 @@ impl MyCamApp {
 
                     let lbl_resp = Frame::new()
                         .fill(Palette::SURFACE_ALT_BG)
-                        .stroke(Stroke::new(1.0, Palette::INPUT_BORDER))
+                        .stroke(Stroke::new(1.0, Palette::MISSING_BORDER))
                         .corner_radius(CornerRadius::same(4))
                         .inner_margin(Margin::symmetric(8, 4))
                         .show(ui, |ui| {
@@ -44,8 +44,8 @@ impl MyCamApp {
                                 |ui| {
                                     ui.label(
                                         RichText::new(&display)
-                                            .size(12.0)
-                                            .color(Palette::TEXT_SECONDARY),
+                                            .size(11.5)
+                                            .color(Palette::TEXT_MISSING_PATH),
                                     );
                                 },
                             );
@@ -187,8 +187,13 @@ impl MyCamApp {
                     slider_rect.center(),
                     vec2(slider_rect.width().max(10.0), 4.0),
                 );
+                let track_bg = if has_video {
+                    eframe::egui::Color32::from_rgb(0x20, 0x20, 0x20)
+                } else {
+                    eframe::egui::Color32::from_rgb(0x15, 0x15, 0x15)
+                };
                 ui.painter()
-                    .rect_filled(track_rect, CornerRadius::same(2), Palette::SURFACE_HOVER);
+                    .rect_filled(track_rect, CornerRadius::same(2), track_bg);
 
                 let shown_ms = if self.is_seeking_drag {
                     self.seek_drag_ms
@@ -204,19 +209,22 @@ impl MyCamApp {
                     track_rect.min,
                     pos2(track_rect.min.x + track_rect.width() * frac, track_rect.max.y),
                 );
-                let fg_col = if has_video {
+                let fill_col = if has_video {
                     Palette::ACCENT_WHITE
                 } else {
-                    Palette::TEXT_DARK
+                    eframe::egui::Color32::from_rgb(0x15, 0x15, 0x15)
                 };
-                ui.painter().rect_filled(fill_rect, CornerRadius::same(2), fg_col);
+                ui.painter().rect_filled(fill_rect, CornerRadius::same(2), fill_col);
                 let knob_x = track_rect.min.x + track_rect.width() * frac;
-                ui.painter().circle(
-                    pos2(knob_x, track_rect.center().y),
-                    5.5,
-                    fg_col,
-                    Stroke::new(1.0, Palette::ACCENT_BLACK),
-                );
+                let knob_hovered = has_video && slider_resp.hovered();
+                let knob_col = if knob_hovered {
+                    Palette::ACCENT_WHITE_HOVER
+                } else {
+                    Palette::ACCENT_WHITE
+                };
+                let knob_r = if knob_hovered { 7.0 } else { 6.0 };
+                ui.painter()
+                    .circle_filled(pos2(knob_x, track_rect.center().y), knob_r, knob_col);
 
                 if has_video && dur_ms > 0 {
                     if (slider_resp.clicked() || slider_resp.dragged())
@@ -255,11 +263,14 @@ impl MyCamApp {
 
                 let cur_speed_lbl = format_speed_label(SPEED_PRESETS[self.speed_index]);
                 let mut new_speed_idx = None;
-                let speed_combo = egui::ComboBox::from_id_salt("speed_combo")
-                    .width(speed_w)
-                    .height(26.0)
-                    .selected_text(cur_speed_lbl.clone())
-                    .show_ui(ui, |ui| {
+                let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                let speed_resp = theme::styled_combo(
+                    ui,
+                    "speed_combo",
+                    vec2(speed_w, 26.0),
+                    &cur_speed_lbl,
+                    chevron,
+                    |ui| {
                         for (i, &spd) in SPEED_PRESETS.iter().enumerate() {
                             if ui
                                 .selectable_label(i == self.speed_index, format_speed_label(spd))
@@ -268,35 +279,43 @@ impl MyCamApp {
                                 new_speed_idx = Some(i);
                             }
                         }
-                    });
+                    },
+                );
                 if let Some(i) = new_speed_idx {
                     self.set_speed_index(i);
                 }
 
+                let time_bg = if has_video {
+                    Palette::SURFACE_ALT_BG
+                } else {
+                    Palette::SURFACE_DISABLED
+                };
+                let time_fg = if has_video {
+                    Palette::TEXT_WHITE
+                } else {
+                    Palette::TEXT_TIME_DIM
+                };
                 let time_frame = Frame::new()
-                    .fill(Palette::CARD_BG)
-                    .stroke(Stroke::new(1.0, Palette::CARD_BORDER))
+                    .fill(time_bg)
+                    .stroke(Stroke::NONE)
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(Margin::symmetric(8, 4))
                     .show(ui, |ui| {
                         ui.set_width((time_w - 16.0).max(96.0));
-                        ui.set_height(16.0);
+                        ui.set_height(18.0);
                         ui.centered_and_justified(|ui| {
                             ui.label(
                                 RichText::new(&time_text)
                                     .font(FontId::new(11.5, theme::consolas_family()))
-                                    .color(Palette::TEXT_PRIMARY),
+                                    .color(time_fg),
                             );
                         });
                     });
 
                 let mut loop_val = self.repeat_loop;
-                let loop_resp = ui.checkbox(
-                    &mut loop_val,
-                    RichText::new("Repeat / Loop")
-                        .size(12.5)
-                        .color(Palette::TEXT_PRIMARY),
-                );
+                let check_icon = self.icons.sized(ctx, "check", 12);
+                let loop_resp =
+                    theme::obsidian_checkbox(ui, check_icon, &mut loop_val, "Repeat / Loop");
                 if loop_val != self.repeat_loop {
                     self.set_loop_all(loop_val);
                 }
@@ -327,7 +346,7 @@ impl MyCamApp {
                 );
                 self.audit.widgets.insert(
                     "speed_combo".into(),
-                    WidgetAuditRect::capture(speed_combo.response.rect, true, cur_speed_lbl),
+                    WidgetAuditRect::capture(speed_resp.rect, true, cur_speed_lbl),
                 );
                 self.audit.widgets.insert(
                     "time_label".into(),

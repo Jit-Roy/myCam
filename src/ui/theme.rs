@@ -16,28 +16,38 @@ impl Palette {
     pub const TITLEBAR_BORDER: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
 
     pub const CARD_BG: Color32 = Color32::from_rgb(0x0c, 0x0c, 0x0c);
-    pub const CARD_BORDER: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
+    pub const CARD_BORDER: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
 
     pub const SURFACE_BG: Color32 = Color32::from_rgb(0x14, 0x14, 0x14);
     pub const SURFACE_ALT_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
-    pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
-    pub const SURFACE_PRESSED: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
+    pub const SURFACE_PRIMARY_BTN: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x1a);
+    pub const SURFACE_MINI_BTN: Color32 = Color32::from_rgb(0x16, 0x16, 0x16);
+    pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+    pub const SURFACE_PRESSED: Color32 = Color32::from_rgb(0x10, 0x10, 0x10);
     pub const SURFACE_DISABLED: Color32 = Color32::from_rgb(0x0e, 0x0e, 0x0e);
 
-    pub const WIDGET_BORDER: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
-    pub const INPUT_BORDER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-    pub const HOVER_BORDER: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
+    pub const WIDGET_BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x22);
+    pub const PRIMARY_BTN_BORDER: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
+    pub const IDENTITY_BTN_BORDER: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
+    pub const INPUT_BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x22);
+    pub const MISSING_BORDER: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
+    pub const HOVER_BORDER: Color32 = Color32::from_rgb(0x38, 0x38, 0x38);
     pub const SUBTLE_BORDER: Color32 = Color32::from_rgb(0x22, 0x22, 0x22);
 
-    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xf0, 0xf0, 0xf0);
+    pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xe0, 0xe0, 0xe0);
     pub const TEXT_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
+    pub const TEXT_MINI: Color32 = Color32::from_rgb(0xd0, 0xd0, 0xd0);
+    pub const TEXT_HEADER: Color32 = Color32::from_rgb(0xcc, 0xcc, 0xcc);
     pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0xc8, 0xc8, 0xc8);
-    pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
+    pub const TEXT_MISSING_PATH: Color32 = Color32::from_rgb(0xd4, 0xd4, 0xd4);
+    pub const TEXT_CHECKBOX: Color32 = Color32::from_rgb(0x99, 0x99, 0x99);
+    pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x88, 0x88, 0x88);
     pub const TEXT_DIM: Color32 = Color32::from_rgb(0x75, 0x75, 0x75);
-    pub const TEXT_DARK: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
+    pub const TEXT_DARK: Color32 = Color32::from_rgb(0x44, 0x44, 0x44);
+    pub const TEXT_TIME_DIM: Color32 = Color32::from_rgb(0x4a, 0x4a, 0x4a);
 
     pub const ACCENT_WHITE: Color32 = Color32::from_rgb(0xff, 0xff, 0xff);
-    pub const ACCENT_WHITE_HOVER: Color32 = Color32::from_rgb(0xe8, 0xe8, 0xe8);
+    pub const ACCENT_WHITE_HOVER: Color32 = Color32::from_rgb(0xe4, 0xe4, 0xe7);
     pub const ACCENT_WHITE_PRESSED: Color32 = Color32::from_rgb(0xd0, 0xd0, 0xd0);
     pub const ACCENT_BLACK: Color32 = Color32::from_rgb(0x00, 0x00, 0x00);
 
@@ -47,10 +57,10 @@ impl Palette {
     pub const STATUS_MISSING_TEXT: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 
     pub const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0xe8, 0x11, 0x23);
-    pub const CAPTION_HOVER_BG: Color32 = Color32::from_rgb(0x1f, 0x1f, 0x1f);
+    pub const CAPTION_HOVER_BG: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
 
-    pub const LIST_SEL_BG: Color32 = Color32::from_rgb(0x26, 0x26, 0x26);
-    pub const LIST_HOVER_BG: Color32 = Color32::from_rgb(0x18, 0x18, 0x18);
+    pub const LIST_SEL_BG: Color32 = Color32::from_rgb(0x25, 0x25, 0x25);
+    pub const LIST_HOVER_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 
     pub const CANVAS_ACTIVE_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
     pub const CANVAS_CROSSHAIR: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
@@ -177,7 +187,7 @@ pub fn apply_obsidian_theme(ctx: &Context) {
             weak_bg_fill: Palette::SURFACE_BG,
             bg_stroke: Stroke::new(1.0, Palette::WIDGET_BORDER),
             corner_radius: CornerRadius::same(4),
-            fg_stroke: Stroke::new(1.0, Palette::TEXT_PRIMARY),
+            fg_stroke: Stroke::new(1.0, Palette::TEXT_WHITE),
             expansion: 0.0,
         },
         hovered: WidgetVisuals {
@@ -260,7 +270,7 @@ pub fn section_header_row(
             egui::RichText::new(title)
                 .size(11.5)
                 .strong()
-                .color(Palette::TEXT_SECONDARY),
+                .color(Palette::TEXT_HEADER),
         );
     });
 }
@@ -289,12 +299,42 @@ pub fn elide_middle(text: &str, max_chars: usize) -> String {
     format!("{left}...{right}")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Identity,
+    MiniBorderless,
+}
+
 /// Draws a standard icon + text clickable dark button with exact size and centered or left content.
 pub fn icon_text_button(
     ui: &mut egui::Ui,
     desired_size: Vec2,
     icon: Option<(egui::TextureId, Vec2)>,
     text: &str,
+    active_white: bool,
+    enabled: bool,
+    align_left: bool,
+) -> egui::Response {
+    styled_icon_text_button(
+        ui,
+        desired_size,
+        icon,
+        text,
+        ButtonStyle::MiniBorderless,
+        active_white,
+        enabled,
+        align_left,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn styled_icon_text_button(
+    ui: &mut egui::Ui,
+    desired_size: Vec2,
+    icon: Option<(egui::TextureId, Vec2)>,
+    text: &str,
+    style: ButtonStyle,
     active_white: bool,
     enabled: bool,
     align_left: bool,
@@ -312,45 +352,143 @@ pub fn icon_text_button(
         let hovered = enabled && response.hovered();
         let pressed = enabled && response.is_pointer_button_down_on();
 
-        let (bg, border, text_col) = if active_white {
+        let (bg, border, radius, strong) = if active_white {
+            let r = if style == ButtonStyle::Primary { 6 } else { 4 };
             if !enabled {
-                (Palette::SURFACE_DISABLED, Palette::WIDGET_BORDER, Palette::TEXT_DARK)
+                (Palette::SURFACE_DISABLED, Stroke::NONE, r, true)
             } else if pressed {
-                (Palette::ACCENT_WHITE_PRESSED, Palette::ACCENT_WHITE, Palette::ACCENT_BLACK)
+                (
+                    Palette::ACCENT_WHITE_PRESSED,
+                    Stroke::new(1.0, Palette::ACCENT_WHITE),
+                    r,
+                    true,
+                )
             } else if hovered {
-                (Palette::ACCENT_WHITE_HOVER, Palette::ACCENT_WHITE, Palette::ACCENT_BLACK)
+                (
+                    Palette::ACCENT_WHITE_HOVER,
+                    Stroke::new(1.0, Palette::ACCENT_WHITE_HOVER),
+                    r,
+                    true,
+                )
             } else {
-                (Palette::ACCENT_WHITE, Palette::ACCENT_WHITE, Palette::ACCENT_BLACK)
+                (
+                    Palette::ACCENT_WHITE,
+                    Stroke::new(1.0, Palette::ACCENT_WHITE),
+                    r,
+                    true,
+                )
+            }
+        } else {
+            match style {
+                ButtonStyle::Primary => {
+                    if !enabled {
+                        (Palette::SURFACE_DISABLED, Stroke::NONE, 6, true)
+                    } else if pressed {
+                        (
+                            Palette::SURFACE_ALT_BG,
+                            Stroke::new(1.0, Palette::WIDGET_BORDER),
+                            6,
+                            true,
+                        )
+                    } else if hovered {
+                        (
+                            Color32::from_rgb(0x28, 0x28, 0x28),
+                            Stroke::new(1.0, Palette::HOVER_BORDER),
+                            6,
+                            true,
+                        )
+                    } else {
+                        (
+                            Palette::SURFACE_PRIMARY_BTN,
+                            Stroke::new(1.0, Palette::PRIMARY_BTN_BORDER),
+                            6,
+                            true,
+                        )
+                    }
+                }
+                ButtonStyle::Identity => {
+                    if !enabled {
+                        (Palette::SURFACE_DISABLED, Stroke::NONE, 5, true)
+                    } else if pressed {
+                        (
+                            Palette::SURFACE_PRESSED,
+                            Stroke::new(1.0, Color32::from_rgb(0x1a, 0x1a, 0x1a)),
+                            5,
+                            true,
+                        )
+                    } else if hovered {
+                        (
+                            Color32::from_rgb(0x22, 0x22, 0x22),
+                            Stroke::new(1.0, Palette::HOVER_BORDER),
+                            5,
+                            true,
+                        )
+                    } else {
+                        (
+                            Palette::SURFACE_BG,
+                            Stroke::new(1.0, Palette::IDENTITY_BTN_BORDER),
+                            5,
+                            true,
+                        )
+                    }
+                }
+                ButtonStyle::MiniBorderless => {
+                    if !enabled {
+                        (Palette::SURFACE_DISABLED, Stroke::NONE, 4, false)
+                    } else if pressed {
+                        (Palette::SURFACE_PRESSED, Stroke::NONE, 4, false)
+                    } else if hovered {
+                        (
+                            Color32::from_rgb(0x28, 0x28, 0x28),
+                            Stroke::NONE,
+                            4,
+                            false,
+                        )
+                    } else {
+                        (Palette::SURFACE_MINI_BTN, Stroke::NONE, 4, false)
+                    }
+                }
+            }
+        };
+
+        let text_col = if active_white {
+            if enabled {
+                Palette::ACCENT_BLACK
+            } else {
+                Palette::TEXT_DARK
             }
         } else if !enabled {
-            (Palette::SURFACE_DISABLED, Palette::CARD_BORDER, Palette::TEXT_DARK)
-        } else if pressed {
-            (Palette::SURFACE_PRESSED, Palette::HOVER_BORDER, Palette::TEXT_WHITE)
-        } else if hovered {
-            (Palette::SURFACE_HOVER, Palette::HOVER_BORDER, Palette::TEXT_WHITE)
+            Palette::TEXT_DARK
+        } else if hovered || matches!(style, ButtonStyle::Primary | ButtonStyle::Identity) {
+            Palette::TEXT_WHITE
         } else {
-            (Palette::SURFACE_BG, Palette::WIDGET_BORDER, Palette::TEXT_PRIMARY)
+            Palette::TEXT_MINI
         };
 
         let painter = ui.painter();
         painter.rect(
             rect,
-            CornerRadius::same(4),
+            CornerRadius::same(radius),
             bg,
-            Stroke::new(1.0, border),
+            border,
             egui::StrokeKind::Inside,
         );
 
-        let font = FontId::new(12.5, FontFamily::Proportional);
+        let font_size = match style {
+            ButtonStyle::Primary => 13.0,
+            ButtonStyle::Identity => 12.0,
+            ButtonStyle::MiniBorderless => 12.0,
+        };
+        let font = FontId::new(font_size, FontFamily::Proportional);
         let galley = if text.is_empty() {
             None
         } else {
-            Some(painter.layout_no_wrap(text.to_string(), font, text_col))
+            Some(painter.layout_no_wrap(text.to_string(), font.clone(), text_col))
         };
 
         let icon_w = icon.map(|(_, s)| s.x).unwrap_or(0.0);
         let gap = if icon.is_some() && !text.is_empty() {
-            if desired_size.x < 90.0 { 3.5 } else { 5.0 }
+            if desired_size.x < 90.0 { 3.5 } else { 6.0 }
         } else {
             0.0
         };
@@ -374,7 +512,7 @@ pub fn icon_text_button(
             } else if enabled {
                 Color32::WHITE
             } else {
-                Color32::from_gray(90)
+                Palette::TEXT_DARK
             };
             painter.image(
                 tex,
@@ -387,7 +525,11 @@ pub fn icon_text_button(
 
         if let Some(g) = galley {
             let y = rect.center().y - g.size().y * 0.5;
-            painter.galley(egui::pos2(cur_x, y), g, text_col);
+            painter.galley(egui::pos2(cur_x, y), g.clone(), text_col);
+            if strong && matches!(style, ButtonStyle::Primary) && enabled && !active_white {
+                // Crisp subtle bold feel for primary action matching QSS font-weight: 700
+                painter.galley(egui::pos2(cur_x + 0.35, y), g, text_col);
+            }
         }
     }
 
@@ -396,6 +538,172 @@ pub fn icon_text_button(
     } else {
         response
     }
+}
+
+pub fn obsidian_checkbox(
+    ui: &mut egui::Ui,
+    check_icon: Option<(egui::TextureId, Vec2)>,
+    checked: &mut bool,
+    label: &str,
+) -> egui::Response {
+    let font = FontId::new(12.0, FontFamily::Proportional);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, Palette::TEXT_CHECKBOX);
+    let box_sz = 15.0f32;
+    let gap = 7.0f32;
+    let total_w = box_sz + gap + galley.size().x + 2.0;
+    let total_h = 22.0f32;
+
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(total_w, total_h), Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+    }
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let box_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x, rect.center().y - box_sz * 0.5),
+            Vec2::splat(box_sz),
+        );
+        let (fill, stroke) = if *checked {
+            let col = if hovered {
+                Palette::ACCENT_WHITE_HOVER
+            } else {
+                Palette::ACCENT_WHITE
+            };
+            (col, Stroke::new(1.0, col))
+        } else {
+            let b = if hovered {
+                Color32::from_rgb(0x44, 0x44, 0x44)
+            } else {
+                Color32::from_rgb(0x28, 0x28, 0x28)
+            };
+            (Palette::SURFACE_BG, Stroke::new(1.0, b))
+        };
+
+        let painter = ui.painter();
+        painter.rect(
+            box_rect,
+            CornerRadius::same(3),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+
+        if *checked {
+            if let Some((tex, sz)) = check_icon {
+                let ir = egui::Rect::from_center_size(box_rect.center(), sz);
+                painter.image(
+                    tex,
+                    ir,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Palette::ACCENT_BLACK,
+                );
+            } else {
+                let c = box_rect.center();
+                let s = Stroke::new(2.0, Palette::ACCENT_BLACK);
+                painter.line_segment(
+                    [egui::pos2(c.x - 3.5, c.y + 0.5), egui::pos2(c.x - 1.0, c.y + 3.0)],
+                    s,
+                );
+                painter.line_segment(
+                    [egui::pos2(c.x - 1.0, c.y + 3.0), egui::pos2(c.x + 4.0, c.y - 3.0)],
+                    s,
+                );
+            }
+        }
+
+        let label_col = if hovered {
+            Palette::TEXT_WHITE
+        } else {
+            Palette::TEXT_CHECKBOX
+        };
+        painter.galley(
+            egui::pos2(box_rect.max.x + gap, rect.center().y - galley.size().y * 0.5),
+            galley,
+            label_col,
+        );
+    }
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn styled_combo(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    desired_size: Vec2,
+    selected_text: &str,
+    chevron: Option<(egui::TextureId, Vec2)>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let bg = if hovered {
+            Palette::SURFACE_PRIMARY_BTN
+        } else {
+            Palette::SURFACE_BG
+        };
+        let border = if hovered {
+            Color32::from_rgb(0x33, 0x33, 0x33)
+        } else {
+            Palette::INPUT_BORDER
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(4),
+            bg,
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let text_max_w = (rect.width() - 32.0).max(20.0);
+        let font = FontId::new(12.0, FontFamily::Proportional);
+        let galley = painter.layout_no_wrap(selected_text.to_string(), font.clone(), Palette::TEXT_WHITE);
+        let text_clip = egui::Rect::from_min_max(
+            rect.min,
+            egui::pos2(rect.min.x + 10.0 + text_max_w, rect.max.y),
+        );
+        painter.with_clip_rect(text_clip).galley(
+            egui::pos2(rect.min.x + 10.0, rect.center().y - galley.size().y * 0.5),
+            galley,
+            Palette::TEXT_WHITE,
+        );
+
+        if let Some((tex, sz)) = chevron {
+            let icon_rect = egui::Rect::from_center_size(
+                egui::pos2(rect.max.x - 13.0, rect.center().y),
+                sz,
+            );
+            painter.image(
+                tex,
+                icon_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                if hovered {
+                    Palette::TEXT_WHITE
+                } else {
+                    Color32::from_rgb(0xd4, 0xd4, 0xd8)
+                },
+            );
+        }
+    }
+
+    let popup_id = ui.make_persistent_id(id_salt);
+    egui::Popup::from_toggle_button_response(&response)
+        .id(popup_id)
+        .width(desired_size.x)
+        .frame(
+            Frame::new()
+                .fill(Palette::SURFACE_ALT_BG)
+                .stroke(Stroke::new(1.0, Color32::from_rgb(0x24, 0x24, 0x24)))
+                .corner_radius(CornerRadius::same(4))
+                .inner_margin(Margin::same(4)),
+        )
+        .show(add_contents);
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn dialog_close_button(ui: &mut egui::Ui, desired_size: Vec2) -> egui::Response {

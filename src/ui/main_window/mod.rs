@@ -277,6 +277,18 @@ impl MyCamApp {
         self.scene_manager.active_scene_mut()?.find_item_mut(sel_id)
     }
 
+    pub fn target_transform_item_mut(&mut self) -> Option<&mut MediaItem> {
+        if self.video_canvas.selected_item_id.is_none()
+            && let Some(top_id) = self
+                .scene_manager
+                .active_scene()
+                .and_then(|s| s.items.last().map(|i| i.id))
+        {
+            self.video_canvas.selected_item_id = Some(top_id);
+        }
+        self.selected_item_mut()
+    }
+
     pub fn active_or_selected_video(&self) -> Option<&MediaItem> {
         let sc = self.scene_manager.active_scene()?;
         if let Some(sel) = self.selected_item()
@@ -367,11 +379,10 @@ impl MyCamApp {
                     })
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-                        self.show_header_row(ui);
 
                         let rem_h = ui.available_height();
                         let usable = (rem_h - 30.0 - 20.0).max(400.0);
-                        let dock_h = (usable * 0.42).clamp(235.0, 275.0);
+                        let dock_h = 296.0f32.min((usable - 295.0).max(236.0));
                         let upper_h = (usable - dock_h).max(280.0);
 
                         let scene_items_meta: HashMap<u64, (ItemType, bool)> = self
@@ -396,6 +407,11 @@ impl MyCamApp {
                                     vec2(canvas_w, upper_h),
                                     Layout::top_down(Align::LEFT),
                                     |ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                                        let canvas_area = egui::Rect::from_min_size(
+                                            ui.cursor().min,
+                                            vec2(canvas_w, upper_h),
+                                        );
                                         let active_scene = self.scene_manager.active_scene_mut();
                                         let cout = self.video_canvas.show(
                                             ui,
@@ -409,6 +425,16 @@ impl MyCamApp {
                                                     &scene_items_meta,
                                                     &mut canvas_action,
                                                 );
+                                            },
+                                        );
+                                        let badge_rect = egui::Rect::from_min_size(
+                                            canvas_area.min,
+                                            vec2(82.0, 28.0),
+                                        );
+                                        ui.scope_builder(
+                                            egui::UiBuilder::new().max_rect(badge_rect),
+                                            |ui| {
+                                                self.show_header_row(ui);
                                             },
                                         );
                                         if cout.selection_changed || cout.scene_modified {

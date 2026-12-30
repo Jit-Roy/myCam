@@ -241,11 +241,12 @@ impl MediaPropertiesDialog {
 
                         // Repeat / Loop checkbox (videos only, matches Python MediaPropertiesDialog)
                         if self.item_type == ItemType::Video {
-                            ui.checkbox(
+                            let check_icon = icons.sized(ctx, "check", 12);
+                            theme::obsidian_checkbox(
+                                ui,
+                                check_icon,
                                 &mut self.is_loop,
-                                RichText::new("Repeat / Loop playback")
-                                    .size(12.5)
-                                    .color(Palette::TEXT_PRIMARY),
+                                "Repeat / Loop playback",
                             );
                         }
 

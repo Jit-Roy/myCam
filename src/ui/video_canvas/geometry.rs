@@ -3,6 +3,9 @@ use eframe::egui::{Pos2, Rect, pos2, vec2};
 use crate::core::scene_model::Scene;
 
 pub const MARGIN: f32 = 12.0;
+pub const TOP_MARGIN: f32 = 2.5;
+pub const BOTTOM_MARGIN: f32 = 2.5;
+pub const BADGE_RESERVE_W: f32 = 88.0;
 pub const MIN_ITEM_SIZE: f64 = 20.0;
 pub const ROT_STEM_PX: f32 = 22.0;
 pub const ROT_HIT_RADIUS: f32 = 12.0;
@@ -29,13 +32,24 @@ pub struct DragStartState {
 }
 
 pub fn compute_active_rect(widget_rect: Rect, canvas_w: f32, canvas_h: f32) -> (Rect, f32) {
-    let avail_w = (widget_rect.width() - MARGIN * 2.0).max(16.0);
-    let avail_h = (widget_rect.height() - MARGIN * 2.0).max(16.0);
-    let scale = (avail_w / canvas_w.max(1.0)).min(avail_h / canvas_h.max(1.0));
-    let drawn_w = canvas_w * scale;
-    let drawn_h = canvas_h * scale;
-    let ox = widget_rect.left() + MARGIN + (avail_w - drawn_w) * 0.5;
-    let oy = widget_rect.top() + MARGIN + (avail_h - drawn_h) * 0.5;
+    let full_avail_w = (widget_rect.width() - MARGIN * 2.0).max(16.0);
+    let avail_h = (widget_rect.height() - TOP_MARGIN - BOTTOM_MARGIN).max(16.0);
+    let scale_full = (full_avail_w / canvas_w.max(1.0)).min(avail_h / canvas_h.max(1.0));
+    let drawn_w_full = canvas_w * scale_full;
+    let ox_full = widget_rect.left() + MARGIN + (full_avail_w - drawn_w_full) * 0.5;
+
+    let min_safe_x = widget_rect.left() + BADGE_RESERVE_W;
+    let (ox, scale, drawn_w, drawn_h) = if ox_full >= min_safe_x {
+        (ox_full, scale_full, drawn_w_full, canvas_h * scale_full)
+    } else {
+        let safe_avail_w = (widget_rect.width() - BADGE_RESERVE_W - MARGIN).max(16.0);
+        let s = (safe_avail_w / canvas_w.max(1.0)).min(avail_h / canvas_h.max(1.0));
+        let dw = canvas_w * s;
+        let dh = canvas_h * s;
+        let ox = min_safe_x + (safe_avail_w - dw) * 0.5;
+        (ox, s, dw, dh)
+    };
+    let oy = widget_rect.top() + TOP_MARGIN;
     (Rect::from_min_size(pos2(ox, oy), vec2(drawn_w, drawn_h)), scale)
 }
 

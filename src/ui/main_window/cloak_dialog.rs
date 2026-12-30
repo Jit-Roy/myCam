@@ -114,10 +114,14 @@ impl MyCamApp {
                             .get(self.cloak_dialog.preset_index)
                             .copied()
                             .unwrap_or("Custom Camera Name...");
-                        egui::ComboBox::from_id_salt("cloak_preset_combo")
-                            .width(preset_w)
-                            .selected_text(cur_p)
-                            .show_ui(ui, |ui| {
+                        let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
+                        theme::styled_combo(
+                            ui,
+                            "cloak_preset_combo",
+                            vec2(preset_w, 28.0),
+                            cur_p,
+                            chevron,
+                            |ui| {
                                 for (i, &p) in POPULAR_PRESETS.iter().enumerate() {
                                     if ui
                                         .selectable_label(i == self.cloak_dialog.preset_index, p)
@@ -137,7 +141,8 @@ impl MyCamApp {
                                 {
                                     self.cloak_dialog.preset_index = custom_idx;
                                 }
-                            });
+                            },
+                        );
 
                         ui.label(
                             RichText::new("Camera Display Name (FriendlyName):")
