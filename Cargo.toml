@@ -1,12 +1,16 @@
 [package]
-name = "mycam"
+name = "myCam"
 version = "1.0.0"
 edition = "2024"
 description = "myCam Virtual Camera Studio - Pure Rust & egui Edition"
 build = "build.rs"
 
-[[bin]]
+[lib]
 name = "mycam"
+path = "src/lib.rs"
+
+[[bin]]
+name = "myCam"
 path = "src/main.rs"
 
 [dependencies]

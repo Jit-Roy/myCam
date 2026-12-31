@@ -76,6 +76,11 @@ fn main() {
         if icon_path.exists() {
             let mut res = winres::WindowsResource::new();
             res.set_icon(icon_path.to_string_lossy().as_ref());
+            res.set("ProductName", "myCam");
+            res.set("FileDescription", "myCam - Virtual Camera Studio");
+            res.set("OriginalFilename", "myCam.exe");
+            res.set("InternalName", "myCam");
+            res.set("CompanyName", "myCam Studio");
             if let Err(e) = res.compile() {
                 println!("cargo:warning=Could not embed Windows icon resource: {e}");
             }

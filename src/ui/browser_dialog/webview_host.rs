@@ -328,7 +328,7 @@ pub fn run_webview_thread(
         let dec_acks_w = Arc::clone(&pending_ack_sids);
         let dec_hwnd_raw = hwnd.0 as isize;
         let decoder_handle = std::thread::Builder::new()
-            .name(format!("mycam-wvdec-{}", name))
+            .name(format!("myCam-wvdec-{}", name))
             .spawn(move || {
                 loop {
                     let payload = {

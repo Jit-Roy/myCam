@@ -29,7 +29,7 @@
 
 ## Prebuilt Release (Windows x64)
 
-Download the prebuilt portable archive directly and run `myCam\mycam.exe` after extracting:
+Download the prebuilt portable archive directly and run `myCam\myCam.exe` after extracting:
 
 - **Direct Zip Download:** [myCam-v1-win64.zip](https://github.com/Jit-Roy/myCam/releases/download/v1/myCam-v1-win64.zip)
 - **All Releases:** [GitHub Releases](https://github.com/Jit-Roy/myCam/releases)
@@ -39,7 +39,7 @@ Download the prebuilt portable archive directly and run `myCam\mycam.exe` after 
 ```bash
 git clone https://github.com/Jit-Roy/myCam.git
 cd myCam
-cargo run --release --bin mycam
+cargo run --release --bin myCam
 ```
 
 ## Building the Executable
@@ -47,10 +47,10 @@ cargo run --release --bin mycam
 With the Rust toolchain (MSVC Windows target) installed, build the standalone executable with:
 
 ```bash
-cargo build --release --bin mycam
+cargo build --release --bin myCam
 ```
 
-The built application (alongside `WebView2Loader.dll`) will be output to `target\release\mycam.exe`.
+The built application (alongside `WebView2Loader.dll`) will be output to `target\release\myCam.exe`.
 
 ## Cache Location
 

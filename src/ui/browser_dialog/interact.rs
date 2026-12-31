@@ -101,7 +101,7 @@ impl BrowserInteractDialog {
         let h_clone = Arc::clone(&thread_hwnd);
 
         let worker = std::thread::Builder::new()
-            .name(format!("mycam-webview-{}", name))
+            .name(format!("myCam-webview-{}", name))
             .spawn(move || {
                 run_webview_thread(
                     t_name, t_url, t_w, t_h, t_audio, cmd_rx, f_clone, n_clone, s_clone, o_clone,
