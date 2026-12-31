@@ -393,7 +393,7 @@ impl MyCamApp {
 
                         let rem_h = ui.available_height();
                         let usable = (rem_h - 60.0).max(180.0);
-                        let dock_h = (usable * 0.39).clamp(150.0, 276.0);
+                        let dock_h = (usable * 0.405).clamp(150.0, 278.0);
                         let upper_h = (usable - dock_h).max(160.0);
 
                         let dt_secs = ctx.input(|i| i.stable_dt.clamp(0.001, 0.1));
@@ -444,16 +444,26 @@ impl MyCamApp {
                                                 );
                                             },
                                         );
-                                        let badge_rect = egui::Rect::from_min_size(
-                                            canvas_area.min,
-                                            vec2(82.0, 28.0),
-                                        );
-                                        ui.scope_builder(
-                                            egui::UiBuilder::new().max_rect(badge_rect),
-                                            |ui| {
-                                                self.show_header_row(ui);
-                                            },
-                                        );
+                                        let show_badge =
+                                            crate::ui::video_canvas::geometry::badge_fits_without_shrinking(
+                                                canvas_area,
+                                                self.canvas_w as f32,
+                                                self.canvas_h as f32,
+                                            );
+                                        if show_badge {
+                                            let badge_rect = egui::Rect::from_min_size(
+                                                canvas_area.min,
+                                                vec2(82.0, 28.0),
+                                            );
+                                            ui.scope_builder(
+                                                egui::UiBuilder::new().max_rect(badge_rect),
+                                                |ui| {
+                                                    self.show_header_row(ui);
+                                                },
+                                            );
+                                        } else {
+                                            self.audit.widgets.remove("status_badge");
+                                        }
                                         if cout.selection_changed || cout.scene_modified {
                                             self.sync_transform_from_selection();
                                         }
@@ -516,7 +526,7 @@ impl MyCamApp {
                 .unwrap_or(false);
 
         if interact_open_offline {
-            ctx.request_repaint_after(Duration::from_millis(100));
+            ctx.request_repaint_after(Duration::from_millis(50));
         } else {
             ctx.request_repaint_after(Duration::from_secs_f64(1.0 / (self.fps.max(15) as f64)));
         }

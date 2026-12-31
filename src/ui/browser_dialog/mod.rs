@@ -6,10 +6,11 @@ pub mod webview_wndproc;
 pub use interact::BrowserInteractDialog;
 pub use properties::{BrowserPropertiesAction, BrowserPropertiesDialog};
 
-pub const TITLEBAR_H: i32 = 46;
+pub const TITLEBAR_H: i32 = 56;
 
-/// Computes aspect-preserving Interact window dimensions so responsive players
-/// (e.g. YouTube) stay in their normal layout without transient vertical cropping.
+/// Computes aspect-preserving Interact window dimensions matching `render_w x render_h`
+/// 1:1 whenever it fits the monitor work area so responsive players (e.g. YouTube) never
+/// experience a transient viewport resize or zoom flash when opening Interact.
 pub fn compute_interact_window_size(
     render_w: i32,
     render_h: i32,
@@ -18,8 +19,8 @@ pub fn compute_interact_window_size(
 ) -> (i32, i32) {
     let rw = render_w.max(100) as f64;
     let rh = render_h.max(100) as f64;
-    let max_content_w = ((scr_w - 80).min(1152)).max(640) as f64;
-    let max_content_h = ((scr_h - 100 - TITLEBAR_H).min(648)).max(360) as f64;
+    let max_content_w = (scr_w - 60).max(640) as f64;
+    let max_content_h = (scr_h - 64 - TITLEBAR_H).max(360) as f64;
     let scale = (max_content_w / rw).min(max_content_h / rh).min(1.0);
     let content_w = ((rw * scale).round() as i32).max(240);
     let content_h = ((rh * scale).round() as i32).max(240);

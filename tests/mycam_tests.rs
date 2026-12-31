@@ -440,7 +440,7 @@ fn test_browser_interact_reopen_multiple_times() {
         GetWindowRect, IsWindowVisible, PostMessageW, WM_CLOSE,
     };
 
-    let url = "data:text/html,<html><body style='margin:0;background:#181818;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>myCam Interact Test</h2></body></html>";
+    let url = "data:text/html,<html><body style='margin:0;background:#181818;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2 id='t'>myCam Interact Test</h2><script>let n=0;setInterval(()=>{document.getElementById('t').textContent='Frame '+(++n);},120);</script></body></html>";
     let mut dlg = BrowserInteractDialog::new("https://youtube.com/watch?v=test", url, 1280, 720, None);
 
     // Wait for Win32 HWND creation
@@ -484,10 +484,22 @@ fn test_browser_interact_reopen_multiple_times() {
         panic!("Timed out waiting for interact onscreen={expect_onscreen}, rect={rc:?}");
     };
 
-    // Open #1
+    // Open #1 -> must keep streaming screencast frames live while Interact is open (offline mode)
     dlg.show_interact();
     let rc1 = wait_pos(true);
     assert!(rc1.right - rc1.left >= 640 && rc1.bottom - rc1.top >= 460);
+    let mut got_live_frame_while_open = false;
+    for _ in 0..80 {
+        if dlg.request_frame_capture().is_some() {
+            got_live_frame_while_open = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(
+        got_live_frame_while_open,
+        "Expected live preview frames while Interact window is open"
+    );
 
     // Optional live window capture for visual inspection
     if let Ok(out_bmp) = std::env::var("MYCAM_INTERACT_PNG") {
@@ -566,15 +578,13 @@ fn test_audio_mixer_mute_and_aspect_interact_size() {
     use mycam::ui::browser_dialog::{TITLEBAR_H, compute_interact_window_size};
     use mycam::ui::main_window::{MyCamApp, MyCamAppConfig};
 
-    // Interact window size must preserve 16:9 aspect ratio so responsive players don't crop height.
+    // Interact window size must preserve 1:1 1280x720 content on 1920x1080 so WebView2 never
+    // triggers a transient viewport resize / zoom flash when opening Interact.
     let (w, h) = compute_interact_window_size(1280, 720, 1920, 1080);
     let content_w = (w - 2) as f64;
     let content_h = (h - TITLEBAR_H - 1) as f64;
-    assert!(content_w >= 1024.0, "expected desktop-width interact viewport, got {content_w}");
-    assert!(
-        ((content_w / content_h) - (16.0 / 9.0)).abs() < 0.02,
-        "expected 16:9 aspect ratio, got {content_w}x{content_h}"
-    );
+    assert_eq!(content_w, 1280.0);
+    assert_eq!(content_h, 720.0);
 
     let tmp = std::env::temp_dir().join(format!("mycam_mixer_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
@@ -756,4 +766,26 @@ fn test_webview2_audio_output_enumeration_with_grant() {
     }
     let _ = fs::remove_dir_all(&tmp_prof);
     panic!("Timed out waiting for WebView2 audio enumeration report");
+}
+
+#[test]
+fn test_compact_canvas_hides_status_badge_and_reclaims_width() {
+    use mycam::ui::video_canvas::geometry::{badge_fits_without_shrinking, compute_active_rect};
+
+    let wide = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(780.0, 365.0));
+    assert!(badge_fits_without_shrinking(wide, 1280.0, 720.0));
+
+    let narrow = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(590.0, 365.0));
+    assert!(!badge_fits_without_shrinking(narrow, 1280.0, 720.0));
+    let (active, _) = compute_active_rect(narrow, 1280.0, 720.0);
+    // Without the 88px left badge reserve, width reaches full (590 - 24 = 566px) and centers vertically.
+    assert!(
+        active.width() > 560.0,
+        "expected full reclaimed canvas width > 560px, got {}",
+        active.width()
+    );
+    assert!(
+        (active.center().y - narrow.center().y).abs() < 1.0,
+        "expected vertically centered canvas on narrow windows"
+    );
 }

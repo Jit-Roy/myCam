@@ -31,6 +31,17 @@ pub struct DragStartState {
     pub start_rot: f64,
 }
 
+/// Returns true when the canvas area is wide enough to reserve the left `OFFLINE`/`LIVE` badge
+/// column without forcing the preview below full available height.
+pub fn badge_fits_without_shrinking(widget_rect: Rect, canvas_w: f32, canvas_h: f32) -> bool {
+    let avail_h = (widget_rect.height() - TOP_MARGIN - BOTTOM_MARGIN).max(16.0);
+    let safe_avail_w = (widget_rect.width() - BADGE_RESERVE_W - MARGIN).max(16.0);
+    let full_avail_w = (widget_rect.width() - MARGIN * 2.0).max(16.0);
+    let scale_h = avail_h / canvas_h.max(1.0);
+    let drawn_w_at_full_h = canvas_w.max(1.0) * scale_h;
+    safe_avail_w >= drawn_w_at_full_h || safe_avail_w >= full_avail_w
+}
+
 pub fn compute_active_rect(widget_rect: Rect, canvas_w: f32, canvas_h: f32) -> (Rect, f32) {
     let full_avail_w = (widget_rect.width() - MARGIN * 2.0).max(16.0);
     let avail_h = (widget_rect.height() - TOP_MARGIN - BOTTOM_MARGIN).max(16.0);
@@ -41,15 +52,18 @@ pub fn compute_active_rect(widget_rect: Rect, canvas_w: f32, canvas_h: f32) -> (
     let min_safe_x = widget_rect.left() + BADGE_RESERVE_W;
     let (ox, scale, drawn_w, drawn_h) = if ox_full >= min_safe_x {
         (ox_full, scale_full, drawn_w_full, canvas_h * scale_full)
-    } else {
+    } else if badge_fits_without_shrinking(widget_rect, canvas_w, canvas_h) {
         let safe_avail_w = (widget_rect.width() - BADGE_RESERVE_W - MARGIN).max(16.0);
         let s = (safe_avail_w / canvas_w.max(1.0)).min(avail_h / canvas_h.max(1.0));
         let dw = canvas_w * s;
         let dh = canvas_h * s;
         let ox = min_safe_x + (safe_avail_w - dw) * 0.5;
         (ox, s, dw, dh)
+    } else {
+        // Window is too narrow for the left status badge: hide it and reclaim full width.
+        (ox_full, scale_full, drawn_w_full, canvas_h * scale_full)
     };
-    let oy = widget_rect.top() + TOP_MARGIN;
+    let oy = widget_rect.top() + TOP_MARGIN + ((avail_h - drawn_h) * 0.5).max(0.0);
     (Rect::from_min_size(pos2(ox, oy), vec2(drawn_w, drawn_h)), scale)
 }
 

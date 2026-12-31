@@ -56,12 +56,12 @@ use super::{
 
 pub fn addr_bar_outer_rect(cw: i32) -> RECT {
     let left = 204;
-    let right = (cw - 228).max(left + 80);
+    let right = (cw - 232).max(left + 80);
     RECT {
         left,
-        top: 8,
+        top: 10,
         right,
-        bottom: 38,
+        bottom: 46,
     }
 }
 
@@ -69,11 +69,11 @@ pub fn header_button_rects(cw: i32) -> (RECT, RECT, RECT, RECT) {
     let addr_outer = addr_bar_outer_rect(cw);
     let reload_rc = RECT {
         left: addr_outer.right + 8,
-        top: 8,
-        right: addr_outer.right + 86,
-        bottom: 38,
+        top: 10,
+        right: addr_outer.right + 88,
+        bottom: 46,
     };
-    let cap_w = 44;
+    let cap_w = 46;
     let cap_h = TITLEBAR_H - 2;
     let min_rc = RECT {
         left: cw - cap_w * 3 - 1,
@@ -525,30 +525,6 @@ pub unsafe fn sync_screencast_state(st: &mut WebViewHostState, force_restart: bo
         let Some(ref wv) = st.webview else {
             return;
         };
-        let should_run = !st.interactive_visible || st.is_live_vcam;
-        if !should_run {
-            if st.screencast_running {
-                let _ = KillTimer(Some(st.hwnd), IDT_ACK_TIMER);
-                if let Ok(mut q) = st.pending_ack_sids.lock() {
-                    q.clear();
-                }
-                if let Ok(mut slot) = st.decode_slot.0.lock() {
-                    *slot = None;
-                }
-                let stop_m = pwstr_from_str("Page.stopScreencast");
-                let stop_p = pwstr_from_str("{}");
-                let stop_cb =
-                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-                let _ = wv.CallDevToolsProtocolMethod(
-                    PCWSTR(stop_m.as_ptr()),
-                    PCWSTR(stop_p.as_ptr()),
-                    &stop_cb,
-                );
-                st.screencast_running = false;
-                st.screencast_active_flag.store(false, Ordering::Relaxed);
-            }
-            return;
-        }
 
         if st.screencast_running && !force_restart {
             return;
@@ -564,7 +540,10 @@ pub unsafe fn sync_screencast_state(st: &mut WebViewHostState, force_restart: bo
                 &stop_cb,
             );
         }
-        let (max_w, max_h, quality) = if st.interactive_visible {
+        let (max_w, max_h, quality) = if st.interactive_visible && !st.is_live_vcam {
+            // Keep main canvas updated live while interacting without choking the interactive GPU surface.
+            (st.render_w.clamp(100, 640), st.render_h.clamp(100, 360), 62)
+        } else if st.interactive_visible {
             (st.render_w.clamp(100, 854), st.render_h.clamp(100, 480), 72)
         } else {
             (st.render_w.clamp(100, 1280), st.render_h.clamp(100, 720), 80)
@@ -648,22 +627,21 @@ unsafe fn setup_webview_callbacks(state_ptr: *mut WebViewHostState, wv: &ICoreWe
             let _ = receiver.add_DevToolsProtocolEventReceived(&frame_handler, &mut token);
         }
 
-        if !st.interactive_visible || st.is_live_vcam {
-            let (max_w, max_h, quality) = if st.interactive_visible {
-                (st.render_w.clamp(100, 854), st.render_h.clamp(100, 480), 72)
-            } else {
-                (st.render_w.clamp(100, 1280), st.render_h.clamp(100, 720), 80)
-            };
-            let sc_m = pwstr_from_str("Page.startScreencast");
-            let sc_p = pwstr_from_str(&format!(
-                "{{\"format\":\"jpeg\",\"quality\":{quality},\"maxWidth\":{max_w},\"maxHeight\":{max_h},\"everyNthFrame\":1}}"
-            ));
-            let sc_cb =
-                CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-            let _ =
-                wv.CallDevToolsProtocolMethod(PCWSTR(sc_m.as_ptr()), PCWSTR(sc_p.as_ptr()), &sc_cb);
-            st.screencast_running = true;
-        }
+        let (max_w, max_h, quality) = if st.interactive_visible && !st.is_live_vcam {
+            (st.render_w.clamp(100, 640), st.render_h.clamp(100, 360), 62)
+        } else if st.interactive_visible {
+            (st.render_w.clamp(100, 854), st.render_h.clamp(100, 480), 72)
+        } else {
+            (st.render_w.clamp(100, 1280), st.render_h.clamp(100, 720), 80)
+        };
+        let sc_m = pwstr_from_str("Page.startScreencast");
+        let sc_p = pwstr_from_str(&format!(
+            "{{\"format\":\"jpeg\",\"quality\":{quality},\"maxWidth\":{max_w},\"maxHeight\":{max_h},\"everyNthFrame\":1}}"
+        ));
+        let sc_cb =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = wv.CallDevToolsProtocolMethod(PCWSTR(sc_m.as_ptr()), PCWSTR(sc_p.as_ptr()), &sc_cb);
+        st.screencast_running = true;
 
         let nav_url_arc = Arc::clone(&st.navigated_url);
         let addr_hwnd = st.addr_hwnd;
@@ -733,7 +711,7 @@ pub unsafe fn layout_host_children(state_ptr: *mut WebViewHostState) {
                 st.addr_hwnd,
                 Some(HWND_TOP),
                 addr_outer.left + 8,
-                13,
+                18,
                 (addr_outer.right - addr_outer.left - 16).max(60),
                 20,
                 flags,
@@ -773,12 +751,18 @@ pub unsafe fn flush_screencast_ack(state_ptr: *mut WebViewHostState) {
             return;
         };
 
-        let ack_gap_ms: u64 = if st.interactive_visible { 50 } else { 33 };
+        let ack_gap_ms: u64 = if st.interactive_visible && !st.is_live_vcam {
+            66
+        } else if st.interactive_visible {
+            45
+        } else {
+            33
+        };
         let now = Instant::now();
         if now < st.next_ack_at {
             let has_pending = st.pending_ack_sids.lock().map(|q| !q.is_empty()).unwrap_or(false);
             if has_pending {
-                let wait_ms = (st.next_ack_at - now).as_millis().clamp(1, 60) as u32;
+                let wait_ms = (st.next_ack_at - now).as_millis().clamp(1, 80) as u32;
                 let _ = SetTimer(Some(st.hwnd), IDT_ACK_TIMER, wait_ms, None);
             }
             return;
@@ -826,8 +810,30 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                     let (w, h) = compute_interact_window_size(st.render_w, st.render_h, scr_w, scr_h);
                     let x = ((scr_w - w) / 2).max(20);
                     let y = ((scr_h - h) / 2).max(20);
+                    let size_changed = (w - 2) != st.render_w || (h - TITLEBAR_H - 1) != st.render_h;
 
-                    // Move and resize off-screen bitmaps without copying stale pixels, then show once cleanly.
+                    // Pre-size HWND and update WebView2 bounds BEFORE showing on screen so there is zero
+                    // stale 1280->1152 frame zoom or titlebar offset flash on open.
+                    let _ = SetWindowPos(
+                        st.hwnd,
+                        None,
+                        -16000,
+                        -16000,
+                        w,
+                        h,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
+                    );
+                    layout_host_children(state_ptr);
+                    if let Some(ref ctrl) = st.controller {
+                        let _ = ctrl.SetIsVisible(true);
+                        let _ = ctrl.NotifyParentWindowPositionChanged();
+                    }
+                    if size_changed && let Some(ref wv) = st.webview {
+                        let js = pwstr_from_str("window.dispatchEvent(new Event('resize'));");
+                        let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+                        let _ = wv.ExecuteScript(PCWSTR(js.as_ptr()), &cb);
+                    }
+
                     let _ = SetWindowPos(
                         st.hwnd,
                         Some(HWND_TOPMOST),
@@ -849,7 +855,6 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                     let _ = ShowWindow(st.hwnd, SW_SHOW);
                     let _ = BringWindowToTop(st.hwnd);
                     let _ = SetForegroundWindow(st.hwnd);
-                    layout_host_children(state_ptr);
                     let _ = RedrawWindow(
                         Some(st.hwnd),
                         None,
@@ -857,19 +862,10 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                         RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN,
                     );
                     if let Some(ref ctrl) = st.controller {
-                        let _ = ctrl.SetIsVisible(true);
                         let _ = ctrl.NotifyParentWindowPositionChanged();
                         let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                     } else {
                         let _ = SetFocus(Some(st.hwnd));
-                    }
-                    if let Some(ref wv) = st.webview {
-                        let js = pwstr_from_str("window.dispatchEvent(new Event('resize'));");
-                        let cb = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
-                        let _ = wv.ExecuteScript(PCWSTR(js.as_ptr()), &cb);
-                    }
-                    if let Ok(mut guard) = st.latest_frame.lock() {
-                        *guard = None;
                     }
                     sync_screencast_state(st, true);
                     // Ensure WebView thread cursor display counter is never suppressed below 0
