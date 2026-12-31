@@ -17,7 +17,7 @@
 
 </div>
 
-**myCam** is a Windows virtual camera studio built in pure Rust and `egui` that lets you compose and manage multiple scenes with photos, looping videos, and live interactive browser sources on a configurable aspect-ratio canvas. It provides real-time layer transforms (move, resize, rotate, flip, fit, and center), video playback speed and seeking controls, WASAPI audio device routing, customizable webcam identity cloaking, and live DirectShow virtual camera streaming for video calls, browsers, and streaming software.
+**myCam** is a Windows virtual camera studio built in pure Rust and `egui` that lets you compose and manage multiple scenes with photos, looping videos, and live interactive browser sources on a configurable aspect-ratio canvas. It provides real-time layer transforms (move, resize, rotate, flip, fit, center, and lock), video playback speed and seeking controls, per-source audio mixer and WASAPI/WebView2 output routing, output freeze, driver health checks, customizable webcam identity cloaking, and background DirectShow virtual camera streaming for video calls, browsers, and streaming software.
 
 <div align="center">
 
@@ -29,9 +29,10 @@
 
 ## Prebuilt Release (Windows x64)
 
-Download the prebuilt portable archive directly and run `myCam\myCam.exe` after extracting:
+Download the prebuilt Windows x64 executable or portable archive (extract and run `myCam.exe`):
 
-- **Direct Zip Download:** [myCam-v1-win64.zip](https://github.com/Jit-Roy/myCam/releases/download/v1/myCam-v1-win64.zip)
+- **Standalone Executable:** [myCam.exe](https://github.com/Jit-Roy/myCam/releases/download/v1/myCam.exe)
+- **Portable Zip Archive:** [myCam-v1-win64.zip](https://github.com/Jit-Roy/myCam/releases/download/v1/myCam-v1-win64.zip)
 - **All Releases:** [GitHub Releases](https://github.com/Jit-Roy/myCam/releases)
 
 ## Running from Source
