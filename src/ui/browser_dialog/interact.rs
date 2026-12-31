@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, PostMessageW, WM_APP};
 
 use crate::core::media_item::FrameBuffer;
 
@@ -139,6 +139,10 @@ impl BrowserInteractDialog {
         self.screencast_active_flag.load(Ordering::Relaxed)
     }
 
+    pub fn hwnd_raw(&self) -> Option<isize> {
+        self.thread_hwnd.lock().ok().and_then(|g| *g)
+    }
+
     pub fn request_frame_capture(&mut self) -> Option<FrameBuffer> {
         self.is_open = self.interact_open_flag.load(Ordering::Relaxed);
         if let Ok(mut guard) = self.latest_frame.lock() {
@@ -160,6 +164,9 @@ impl BrowserInteractDialog {
     pub fn show_interact(&mut self) {
         self.is_open = true;
         self.interact_open_flag.store(true, Ordering::Relaxed);
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
         self.send_cmd(BrowserCmd::ShowInteract);
     }
 

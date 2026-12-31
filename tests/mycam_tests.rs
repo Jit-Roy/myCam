@@ -425,3 +425,131 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_browser_interact_reopen_multiple_times() {
+    use mycam::ui::browser_dialog::BrowserInteractDialog;
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+
+    let url = "data:text/html,<html><body style='margin:0;background:#181818;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh'><h2>myCam Interact Test</h2></body></html>";
+    let mut dlg = BrowserInteractDialog::new("https://youtube.com/watch?v=test", url, 1280, 720, None);
+
+    // Wait for Win32 HWND creation
+    let mut hwnd_opt = None;
+    for _ in 0..40 {
+        if let Some(raw) = dlg.hwnd_raw() {
+            hwnd_opt = Some(HWND(raw as *mut std::ffi::c_void));
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let hwnd = hwnd_opt.expect("WebView host HWND should be created");
+
+    let wait_pos = |expect_onscreen: bool| {
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        for _ in 0..40 {
+            let mut rc = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(hwnd, &mut rc);
+                let vis = IsWindowVisible(hwnd).as_bool();
+                let mut cloaked: u32 = 0;
+                let _ = DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED,
+                    (&raw mut cloaked).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                );
+                if expect_onscreen && vis && rc.left >= 0 && rc.top >= 0 && cloaked == 0 {
+                    return rc;
+                }
+                if !expect_onscreen && rc.left <= -10000 {
+                    return rc;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(hwnd, &mut rc);
+        }
+        panic!("Timed out waiting for interact onscreen={expect_onscreen}, rect={rc:?}");
+    };
+
+    // Open #1
+    dlg.show_interact();
+    let rc1 = wait_pos(true);
+    assert!(rc1.right - rc1.left >= 640 && rc1.bottom - rc1.top >= 460);
+
+    // Optional live window capture for visual inspection
+    if let Ok(out_bmp) = std::env::var("MYCAM_INTERACT_PNG") {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let w = rc1.right - rc1.left;
+        let h = rc1.bottom - rc1.top;
+        unsafe {
+            use windows::Win32::Graphics::Gdi::{
+                BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
+                DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetWindowDC, ReleaseDC,
+                SelectObject,
+            };
+            use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+
+            let hdc_win = GetWindowDC(Some(hwnd));
+            let hdc_mem = CreateCompatibleDC(Some(hdc_win));
+            let hbm = CreateCompatibleBitmap(hdc_win, w, h);
+            let old = SelectObject(hdc_mem, hbm.into());
+            let _ = PrintWindow(hwnd, hdc_mem, PRINT_WINDOW_FLAGS(2));
+            let mut bi = BITMAPINFO::default();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB.0;
+            let mut bgra = vec![0u8; (w * h * 4) as usize];
+            let _ = GetDIBits(
+                hdc_mem,
+                hbm,
+                0,
+                h as u32,
+                Some(bgra.as_mut_ptr() as *mut std::ffi::c_void),
+                &mut bi,
+                DIB_RGB_COLORS,
+            );
+            SelectObject(hdc_mem, old);
+            let _ = DeleteObject(hbm.into());
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(Some(hwnd), hdc_win);
+
+            for px in bgra.chunks_exact_mut(4) {
+                px.swap(0, 2);
+                px[3] = 255;
+            }
+            if let Some(img) = image::RgbaImage::from_raw(w as u32, h as u32, bgra) {
+                let _ = img.save(&out_bmp);
+            }
+        }
+    }
+
+    // User closes window via X (WM_CLOSE) -> must hide offscreen, not destroy HWND
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, Default::default(), Default::default());
+    }
+    let _ = wait_pos(false);
+
+    // Open #2 (this previously failed / stayed hidden!)
+    dlg.show_interact();
+    let rc2 = wait_pos(true);
+    assert!(rc2.left >= 0 && rc2.top >= 0);
+
+    // Hide via API & Open #3
+    dlg.hide_interact();
+    let _ = wait_pos(false);
+    dlg.show_interact();
+    let rc3 = wait_pos(true);
+    assert!(rc3.left >= 0 && rc3.top >= 0);
+
+    dlg.destroy_dialog();
+}
