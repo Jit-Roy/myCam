@@ -31,6 +31,7 @@
 
 Download the prebuilt portable archive directly and run `myCam\mycam.exe` after extracting:
 
+- **Direct Zip Download:** [myCam-v1-win64.zip](https://github.com/Jit-Roy/myCam/releases/download/v1/myCam-v1-win64.zip)
 - **All Releases:** [GitHub Releases](https://github.com/Jit-Roy/myCam/releases)
 
 ## Running from Source
