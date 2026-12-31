@@ -99,33 +99,13 @@ impl BrowserPropertiesDialog {
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 ui.set_max_width(520.0);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                Frame::new()
-                    .fill(Palette::TITLEBAR_BG)
-                    .stroke(Stroke::NONE)
-                    .inner_margin(Margin::symmetric(12, 0))
-                    .show(ui, |ui| {
-                        ui.set_height(34.0);
-                        ui.horizontal_centered(|ui| {
-                            ui.label(
-                                RichText::new("Browser Source (URL)")
-                                    .size(13.0)
-                                    .strong()
-                                    .color(Palette::TEXT_WHITE),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let _ = icons;
-                                if theme::dialog_close_button(ui, Vec2::new(32.0, 30.0)).clicked() {
-                                    still_open = false;
-                                    action = BrowserPropertiesAction::Cancel;
-                                }
-                            });
-                        });
-                    });
-
-                let (div_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(520.0, 1.0), egui::Sense::hover());
-                ui.painter().rect_filled(div_rect, 0.0, Palette::TITLEBAR_BORDER);
+                let _ = icons;
+                if theme::dialog_titlebar(ui, "Browser Source (URL)", 520.0).clicked() {
+                    still_open = false;
+                    action = BrowserPropertiesAction::Cancel;
+                }
 
                 Frame::new()
                     .fill(Color32::TRANSPARENT)

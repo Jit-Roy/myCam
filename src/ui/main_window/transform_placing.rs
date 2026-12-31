@@ -35,7 +35,7 @@ impl MyCamApp {
             theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
                 ui.set_width((w - 20.0).max(120.0));
                 ui.set_height((h - 16.0).max(140.0));
-                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
 
                 let icon = self.icons.sized(ctx, "maximize", 14);
                 theme::section_header_row(ui, icon, "TRANSFORM");
@@ -53,10 +53,10 @@ impl MyCamApp {
                                     suffix: &str| {
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
-                            vec2(lbl_w, 26.0),
+                            vec2(lbl_w, theme::CONTROL_HEIGHT),
                             Layout::left_to_right(Align::Center),
                             |ui| {
-                                ui.set_min_size(vec2(lbl_w, 26.0));
+                                ui.set_min_size(vec2(lbl_w, theme::CONTROL_HEIGHT));
                                 ui.label(
                                     RichText::new(label)
                                         .size(12.5)
@@ -70,18 +70,20 @@ impl MyCamApp {
                                 .speed(speed)
                                 .min_decimals(2)
                                 .max_decimals(2)
-                                .min_size(vec2(spin_w, 26.0));
+                                .min_size(vec2(spin_w, theme::CONTROL_HEIGHT));
                             if !suffix.is_empty() {
                                 dv = dv.suffix(suffix);
                             }
-                            let resp = ui.add_sized(vec2(spin_w, 26.0), dv);
+                            let resp = ui.add_sized(vec2(spin_w, theme::CONTROL_HEIGHT), dv);
                             if resp.changed() {
                                 changed = true;
                             }
                             resp
                         } else {
-                            let (box_rect, resp) =
-                                ui.allocate_exact_size(vec2(spin_w, 26.0), egui::Sense::hover());
+                            let (box_rect, resp) = ui.allocate_exact_size(
+                                vec2(spin_w, theme::CONTROL_HEIGHT),
+                                egui::Sense::hover(),
+                            );
                             ui.painter().rect(
                                 box_rect,
                                 CornerRadius::same(4),
@@ -153,8 +155,7 @@ impl MyCamApp {
                 theme::section_header_row(ui, icon, "PLACING");
 
                 let bw = ui.available_width();
-                let btn_gap = 3.0f32;
-                let btn_h = ((ui.available_height() - btn_gap * 6.0) / 7.0).max(25.0);
+                let btn_h = theme::CONTROL_HEIGHT;
                 let buttons: [(&'static str, &'static str, &'static str); 7] = [
                     ("btn_fit", "fit", "Fit to screen"),
                     ("btn_stretch", "stretch", "Stretch to screen"),

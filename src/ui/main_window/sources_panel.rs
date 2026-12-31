@@ -22,7 +22,7 @@ impl MyCamApp {
                 let icon = self.icons.sized(ctx, "image", 14);
                 theme::section_header_row(ui, icon, "SOURCES (LAYERS)");
 
-                let list_h = (ui.available_height() - 32.0).max(60.0);
+                let list_h = (ui.available_height() - 36.0).max(60.0);
                 let inner_w = ui.available_width();
 
                 let mut display_rows = Vec::new();
@@ -95,8 +95,10 @@ impl MyCamApp {
                                 }
                             }
 
-                            let (row_rect, row_resp) =
-                                ui.allocate_exact_size(vec2(row_w, 26.0), Sense::click());
+                            let (row_rect, row_resp) = ui.allocate_exact_size(
+                                vec2(row_w, theme::CONTROL_HEIGHT),
+                                Sense::click(),
+                            );
 
                             if is_sel || row_resp.hovered() {
                                 ui.painter().rect_filled(
@@ -207,13 +209,13 @@ impl MyCamApp {
                 let sel_visible = self.selected_item().map(|i| i.visible).unwrap_or(true);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let icon_btn_w = 24.0f32;
+                    let icon_btn_w = 28.0f32;
                     let fixed_w = icon_btn_w * 4.0 + 4.0 * 5.0;
-                    let flex_w = ((ui.available_width() - fixed_w) * 0.5).max(64.0);
+                    let flex_w = ((ui.available_width() - fixed_w) * 0.5).max(58.0);
 
                     let add_media_r = theme::icon_text_button(
                         ui,
-                        vec2(flex_w, 26.0),
+                        vec2(flex_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "plus", 12),
                         "Add Media",
                         false,
@@ -226,7 +228,7 @@ impl MyCamApp {
 
                     let add_url_r = theme::icon_text_button(
                         ui,
-                        vec2(flex_w, 26.0),
+                        vec2(flex_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "globe", 12),
                         "Add URL",
                         false,
@@ -239,7 +241,7 @@ impl MyCamApp {
 
                     let rem_r = theme::icon_text_button(
                         ui,
-                        vec2(icon_btn_w, 26.0),
+                        vec2(icon_btn_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "trash", 13),
                         "",
                         false,
@@ -254,7 +256,7 @@ impl MyCamApp {
 
                     let up_r = theme::icon_text_button(
                         ui,
-                        vec2(icon_btn_w, 26.0),
+                        vec2(icon_btn_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "chevron-up", 13),
                         "",
                         false,
@@ -267,7 +269,7 @@ impl MyCamApp {
 
                     let down_r = theme::icon_text_button(
                         ui,
-                        vec2(icon_btn_w, 26.0),
+                        vec2(icon_btn_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "chevron-down", 13),
                         "",
                         false,
@@ -281,7 +283,7 @@ impl MyCamApp {
                     let eye_name = if sel_visible { "eye" } else { "eye-off" };
                     let vis_r = theme::icon_text_button(
                         ui,
-                        vec2(icon_btn_w, 26.0),
+                        vec2(icon_btn_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, eye_name, 13),
                         "",
                         false,

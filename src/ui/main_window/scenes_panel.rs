@@ -16,7 +16,7 @@ impl MyCamApp {
                 let icon = self.icons.sized(ctx, "film", 14);
                 theme::section_header_row(ui, icon, "SCENES");
 
-                let list_h = (ui.available_height() - 32.0).max(60.0);
+                let list_h = (ui.available_height() - 36.0).max(60.0);
                 let inner_w = ui.available_width();
                 let mut switch_target = None;
 
@@ -36,8 +36,10 @@ impl MyCamApp {
                             let row_w = ui.available_width();
                             let max_chars = ((row_w - 32.0) / 5.5).max(12.0) as usize;
                             let shown = theme::elide_right(&name, max_chars);
-                            let (row_rect, row_resp) =
-                                ui.allocate_exact_size(vec2(row_w, 26.0), Sense::click());
+                            let (row_rect, row_resp) = ui.allocate_exact_size(
+                                vec2(row_w, theme::CONTROL_HEIGHT),
+                                Sense::click(),
+                            );
                             if is_sel || row_resp.hovered() {
                                 ui.painter().rect_filled(
                                     row_rect,
@@ -90,7 +92,7 @@ impl MyCamApp {
                     let plus_icon = self.icons.sized(ctx, "plus", 12);
                     let add_r = theme::icon_text_button(
                         ui,
-                        vec2(bw, 26.0),
+                        vec2(bw, theme::CONTROL_HEIGHT),
                         plus_icon,
                         "Add",
                         false,
@@ -104,7 +106,7 @@ impl MyCamApp {
                     let trash_icon = self.icons.sized(ctx, "trash", 12);
                     let rem_r = theme::icon_text_button(
                         ui,
-                        vec2(bw, 26.0),
+                        vec2(bw, theme::CONTROL_HEIGHT),
                         trash_icon,
                         "Remove",
                         false,

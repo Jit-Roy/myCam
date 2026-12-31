@@ -35,7 +35,7 @@ impl MyCamApp {
                         .fill(Palette::SURFACE_ALT_BG)
                         .stroke(Stroke::new(1.0, Palette::MISSING_BORDER))
                         .corner_radius(CornerRadius::same(4))
-                        .inner_margin(Margin::symmetric(8, 4))
+                        .inner_margin(Margin::symmetric(8, 5))
                         .show(ui, |ui| {
                             ui.set_width((lbl_w - 16.0).max(80.0));
                             ui.set_height(18.0);
@@ -44,7 +44,7 @@ impl MyCamApp {
                                 |ui| {
                                     ui.label(
                                         RichText::new(&display)
-                                            .size(11.5)
+                                            .size(12.0)
                                             .color(Palette::TEXT_MISSING_PATH),
                                     );
                                 },
@@ -53,7 +53,7 @@ impl MyCamApp {
 
                     let relink_resp = theme::icon_text_button(
                         ui,
-                        vec2(relink_w, 26.0),
+                        vec2(relink_w, theme::CONTROL_HEIGHT),
                         None,
                         "Update File Path...",
                         false,
@@ -66,7 +66,7 @@ impl MyCamApp {
 
                     let remove_resp = theme::icon_text_button(
                         ui,
-                        vec2(remove_w, 26.0),
+                        vec2(remove_w, theme::CONTROL_HEIGHT),
                         None,
                         "Remove",
                         false,
@@ -127,7 +127,7 @@ impl MyCamApp {
                 let play_icon = self.icons.sized(ctx, play_icon_name, 13);
                 let play_resp = theme::icon_text_button(
                     ui,
-                    vec2(26.0, 26.0),
+                    vec2(30.0, theme::CONTROL_HEIGHT),
                     play_icon,
                     "",
                     false,
@@ -141,7 +141,7 @@ impl MyCamApp {
                 let restart_icon = self.icons.sized(ctx, "restart", 13);
                 let restart_resp = theme::icon_text_button(
                     ui,
-                    vec2(26.0, 26.0),
+                    vec2(30.0, theme::CONTROL_HEIGHT),
                     restart_icon,
                     "",
                     false,
@@ -154,7 +154,7 @@ impl MyCamApp {
 
                 let back_resp = theme::icon_text_button(
                     ui,
-                    vec2(40.0, 26.0),
+                    vec2(42.0, theme::CONTROL_HEIGHT),
                     None,
                     "-10s",
                     false,
@@ -174,15 +174,17 @@ impl MyCamApp {
                     }),
                     format_duration_hms(dur_ms)
                 );
-                let fwd_w = 40.0f32;
+                let fwd_w = 42.0f32;
                 let speed_w = 72.0f32;
                 let time_w = 136.0f32;
                 let loop_w = 112.0f32;
                 let right_reserved = fwd_w + speed_w + time_w + loop_w + 4.0 * 8.0 + 6.0;
                 let slider_w = (ui.available_width() - right_reserved).max(80.0);
 
-                let (slider_rect, slider_resp) =
-                    ui.allocate_exact_size(vec2(slider_w, 26.0), Sense::click_and_drag());
+                let (slider_rect, slider_resp) = ui.allocate_exact_size(
+                    vec2(slider_w, theme::CONTROL_HEIGHT),
+                    Sense::click_and_drag(),
+                );
                 let track_rect = Rect::from_center_size(
                     slider_rect.center(),
                     vec2(slider_rect.width().max(10.0), 4.0),
@@ -250,7 +252,7 @@ impl MyCamApp {
 
                 let fwd_resp = theme::icon_text_button(
                     ui,
-                    vec2(fwd_w, 26.0),
+                    vec2(fwd_w, theme::CONTROL_HEIGHT),
                     None,
                     "+10s",
                     false,
@@ -267,7 +269,7 @@ impl MyCamApp {
                 let speed_resp = theme::styled_combo(
                     ui,
                     "speed_combo",
-                    vec2(speed_w, 26.0),
+                    vec2(speed_w, theme::CONTROL_HEIGHT),
                     &cur_speed_lbl,
                     chevron,
                     |ui| {
@@ -299,7 +301,7 @@ impl MyCamApp {
                     .fill(time_bg)
                     .stroke(Stroke::NONE)
                     .corner_radius(CornerRadius::same(4))
-                    .inner_margin(Margin::symmetric(8, 4))
+                    .inner_margin(Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.set_width((time_w - 16.0).max(96.0));
                         ui.set_height(18.0);

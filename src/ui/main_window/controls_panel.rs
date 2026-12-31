@@ -29,7 +29,7 @@ impl MyCamApp {
                     let vcam_icon = self.icons.sized(ctx, vcam_icon_name, 16);
                     let vcam_resp = theme::styled_icon_text_button(
                         ui,
-                        vec2(ui.available_width(), 38.0),
+                        vec2(ui.available_width(), theme::CONTROL_HEIGHT),
                         vcam_icon,
                         vcam_text,
                         ButtonStyle::Primary,
@@ -50,7 +50,7 @@ impl MyCamApp {
                     let shield_icon = self.icons.sized(ctx, "shield", 14);
                     let cloak_resp = theme::styled_icon_text_button(
                         ui,
-                        vec2(ui.available_width(), 32.0),
+                        vec2(ui.available_width(), theme::CONTROL_HEIGHT),
                         shield_icon,
                         &cloak_label,
                         ButtonStyle::Identity,

@@ -323,6 +323,36 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
         );
     }
 
+    // Consistent 30px control/item height across Controls, Media Bar, Transform, and Placing
+    for key in [
+        "vcam_toggle_btn",
+        "cloak_btn",
+        "audio_device_combo",
+        "aspect_combo",
+        "res_combo",
+        "fps_combo",
+        "speed_combo",
+        "spin_x",
+        "spin_y",
+        "spin_w",
+        "spin_h",
+        "spin_rot",
+        "btn_fit",
+        "btn_stretch",
+        "btn_center",
+        "btn_center_h",
+        "btn_center_v",
+        "btn_flip_h",
+        "btn_flip_v",
+    ] {
+        let w = &app.audit.widgets[key];
+        assert!(
+            (w.height - 30.0).abs() < 0.5,
+            "Expected unified 30.0px height for {key}, got {}",
+            w.height
+        );
+    }
+
     assert_eq!(app.audit.status_badge, "OFFLINE");
     assert_eq!(app.audit.widgets["vcam_toggle_btn"].text, "Start Virtual Camera");
     assert_eq!(app.audit.media_bar_page, "transport");

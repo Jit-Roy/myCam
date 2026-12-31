@@ -10,6 +10,8 @@ use eframe::egui::style::{ScrollStyle, Selection, WidgetVisuals, Widgets};
 
 pub struct Palette;
 
+pub const CONTROL_HEIGHT: f32 = 30.0;
+
 impl Palette {
     pub const WINDOW_BG: Color32 = Color32::from_rgb(0, 0, 0);
     pub const TITLEBAR_BG: Color32 = Color32::from_rgb(0, 0, 0);
@@ -474,12 +476,7 @@ pub fn styled_icon_text_button(
             egui::StrokeKind::Inside,
         );
 
-        let font_size = match style {
-            ButtonStyle::Primary => 13.0,
-            ButtonStyle::Identity => 12.0,
-            ButtonStyle::MiniBorderless => 12.0,
-        };
-        let font = FontId::new(font_size, FontFamily::Proportional);
+        let font = FontId::new(12.5, FontFamily::Proportional);
         let galley = if text.is_empty() {
             None
         } else {
@@ -660,7 +657,7 @@ pub fn styled_combo(
         );
 
         let text_max_w = (rect.width() - 32.0).max(20.0);
-        let font = FontId::new(12.0, FontFamily::Proportional);
+        let font = FontId::new(12.5, FontFamily::Proportional);
         let galley = painter.layout_no_wrap(selected_text.to_string(), font.clone(), Palette::TEXT_WHITE);
         let text_clip = egui::Rect::from_min_max(
             rect.min,
@@ -722,6 +719,70 @@ pub fn dialog_close_button(ui: &mut egui::Ui, desired_size: Vec2) -> egui::Respo
         );
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Renders a modal titlebar flush to the top and right edges of the dialog frame.
+/// Returns the close button response so callers can close/cancel on click.
+pub fn dialog_titlebar(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Response {
+    let bar_h = 34.0f32;
+    let close_w = 42.0f32;
+    let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(width, bar_h), Sense::hover());
+
+    let painter = ui.painter();
+    painter.rect_filled(
+        bar_rect,
+        CornerRadius {
+            nw: 6,
+            ne: 6,
+            sw: 0,
+            se: 0,
+        },
+        Palette::TITLEBAR_BG,
+    );
+    painter.text(
+        egui::pos2(bar_rect.min.x + 14.0, bar_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        FontId::new(13.0, FontFamily::Proportional),
+        Palette::TEXT_WHITE,
+    );
+
+    let close_rect = egui::Rect::from_min_size(
+        egui::pos2(bar_rect.max.x - close_w, bar_rect.min.y),
+        Vec2::new(close_w, bar_h),
+    );
+    let close_resp = ui.interact(
+        close_rect,
+        ui.make_persistent_id(format!("dialog_close_{title}")),
+        Sense::click(),
+    );
+    if ui.is_rect_visible(close_rect) {
+        if close_resp.hovered() {
+            ui.painter().rect_filled(
+                close_rect,
+                CornerRadius {
+                    nw: 0,
+                    ne: 5,
+                    sw: 0,
+                    se: 0,
+                },
+                Palette::CLOSE_HOVER_BG,
+            );
+        }
+        ui.painter().text(
+            close_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "\u{E8BB}",
+            FontId::new(10.0, win_icons_family()),
+            Palette::TEXT_WHITE,
+        );
+    }
+
+    let (div_rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(div_rect, CornerRadius::ZERO, Palette::TITLEBAR_BORDER);
+
+    close_resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn with_align_left_layout<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {

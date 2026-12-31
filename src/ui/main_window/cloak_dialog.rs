@@ -1,5 +1,5 @@
 use eframe::egui::{
-    self, Align, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, RichText, Sense, Stroke,
+    self, Align, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, RichText, Stroke, Vec2,
     vec2,
 };
 
@@ -28,30 +28,12 @@ impl MyCamApp {
             .show(ctx, |ui| {
                 ui.set_width(500.0);
                 ui.set_max_width(500.0);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                Frame::new()
-                    .fill(Palette::TITLEBAR_BG)
-                    .inner_margin(Margin::symmetric(12, 0))
-                    .show(ui, |ui| {
-                        ui.set_height(34.0);
-                        ui.horizontal_centered(|ui| {
-                            ui.label(
-                                RichText::new("Virtual Camera Identity")
-                                    .size(13.0)
-                                    .strong()
-                                    .color(Palette::TEXT_WHITE),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if theme::dialog_close_button(ui, vec2(38.0, 32.0)).clicked() {
-                                    still_open = false;
-                                    action = CloakAction::Cancel;
-                                }
-                            });
-                        });
-                    });
-
-                let (div, _) = ui.allocate_exact_size(vec2(500.0, 1.0), Sense::hover());
-                ui.painter().rect_filled(div, 0.0, Palette::TITLEBAR_BORDER);
+                if theme::dialog_titlebar(ui, "Virtual Camera Identity", 500.0).clicked() {
+                    still_open = false;
+                    action = CloakAction::Cancel;
+                }
 
                 Frame::new()
                     .fill(Color32::TRANSPARENT)
@@ -118,7 +100,7 @@ impl MyCamApp {
                         theme::styled_combo(
                             ui,
                             "cloak_preset_combo",
-                            vec2(preset_w, 28.0),
+                            vec2(preset_w, theme::CONTROL_HEIGHT),
                             cur_p,
                             chevron,
                             |ui| {
@@ -152,7 +134,7 @@ impl MyCamApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.cloak_dialog.custom_edit)
                                 .desired_width(preset_w)
-                                .min_size(vec2(preset_w, 28.0)),
+                                .min_size(vec2(preset_w, theme::CONTROL_HEIGHT)),
                         );
 
                         Frame::new()

@@ -382,7 +382,7 @@ impl MyCamApp {
 
                         let rem_h = ui.available_height();
                         let usable = (rem_h - 30.0 - 20.0).max(400.0);
-                        let dock_h = 296.0f32.min((usable - 295.0).max(236.0));
+                        let dock_h = 266.0f32.min((usable - 270.0).max(236.0));
                         let upper_h = (usable - dock_h).max(280.0);
 
                         let scene_items_meta: HashMap<u64, (ItemType, bool)> = self
