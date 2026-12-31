@@ -486,8 +486,12 @@ impl MediaItem {
     }
 
     pub fn open_interact_window(&mut self) {
+        self.open_interact_window_owned(None);
+    }
+
+    pub fn open_interact_window_owned(&mut self, owner_hwnd: Option<isize>) {
         if let Some(ref mut dlg) = self.browser_dialog {
-            dlg.show_interact();
+            dlg.show_interact_with_owner(owner_hwnd);
         }
     }
 

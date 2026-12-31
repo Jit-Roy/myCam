@@ -491,13 +491,7 @@ impl MyCamApp {
                     self.video_canvas.selected_item_id = Some(id);
                     self.sync_transform_from_selection();
                 }
-                "interact" => {
-                    if let Some(sc) = self.scene_manager.active_scene_mut()
-                        && let Some(item) = sc.find_item_mut(id)
-                    {
-                        item.open_interact_window();
-                    }
-                }
+                "interact" => self.open_interact_for_item(id),
                 "props" => self.open_properties_for_item(id),
                 "relink" => self.relink_item_via_picker(id),
                 "reload" => {

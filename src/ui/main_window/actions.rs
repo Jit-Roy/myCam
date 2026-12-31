@@ -533,6 +533,24 @@ impl MyCamApp {
         }
     }
 
+    pub fn open_interact_for_item(&mut self, item_id: u64) {
+        if self.main_hwnd_raw.is_none() {
+            self.main_hwnd_raw = super::titlebar::find_main_window_hwnd();
+        }
+        let owner = self.main_hwnd_raw;
+        if let Some(sc) = self.scene_manager.active_scene_mut()
+            && let Some(item) = sc.find_item_mut(item_id)
+        {
+            item.open_interact_window_owned(owner);
+        }
+        if let Some(hwnd) = owner
+            && !self.modal_owner_disabled
+        {
+            super::titlebar::set_window_modal_disabled(hwnd, true);
+            self.modal_owner_disabled = true;
+        }
+    }
+
     pub fn open_properties_for_item(&mut self, item_id: u64) {
         let info = self
             .scene_manager

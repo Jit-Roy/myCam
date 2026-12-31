@@ -14,7 +14,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Frame, Layout, Margin, ScrollArea, Vec2, vec2};
+use eframe::egui::{
+    self, Align, CursorIcon, Frame, Layout, Margin, Pos2, Rect, ResizeDirection, ScrollArea, Vec2,
+    ViewportCommand, vec2,
+};
 
 use crate::core::app_cache::AppCacheManager;
 use crate::core::camera_cloak::{CameraCloak, DriverHealthReport};
@@ -69,7 +72,8 @@ pub struct MyCamApp {
     pub cloak_dialog: CameraCloakDialogState,
 
     pub is_maximized_state: bool,
-    pub(crate) native_titlebar_passes: u8,
+    pub(crate) main_hwnd_raw: Option<isize>,
+    pub(crate) modal_owner_disabled: bool,
     pub(crate) last_frame_push: Instant,
     pub(crate) last_state_save: Instant,
     pub(crate) last_file_check: Instant,
@@ -272,7 +276,8 @@ impl MyCamApp {
             browser_dialog: BrowserPropertiesDialog::default(),
             cloak_dialog: CameraCloakDialogState::default(),
             is_maximized_state: false,
-            native_titlebar_passes: 0,
+            main_hwnd_raw: None,
+            modal_owner_disabled: false,
             last_frame_push: Instant::now(),
             last_state_save: Instant::now(),
             last_file_check: Instant::now(),
@@ -380,9 +385,25 @@ impl MyCamApp {
 
     pub fn render_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if self.native_titlebar_passes < 10 {
-            titlebar::apply_native_dark_titlebar();
-            self.native_titlebar_passes += 1;
+        if self.main_hwnd_raw.is_none() {
+            self.main_hwnd_raw = titlebar::find_main_window_hwnd();
+        }
+        let any_interact_open = self.scene_manager.scenes.values().any(|s| {
+            s.items.iter().any(|i| {
+                i.item_type == ItemType::Browser
+                    && i.browser_dialog.as_ref().is_some_and(|d| d.is_interact_open())
+            })
+        });
+        if any_interact_open && !self.modal_owner_disabled {
+            if let Some(hwnd) = self.main_hwnd_raw {
+                titlebar::set_window_modal_disabled(hwnd, true);
+                self.modal_owner_disabled = true;
+            }
+        } else if !any_interact_open && self.modal_owner_disabled {
+            if let Some(hwnd) = self.main_hwnd_raw {
+                titlebar::set_window_modal_disabled(hwnd, false);
+            }
+            self.modal_owner_disabled = false;
         }
 
         self.poll_background_results();
@@ -397,8 +418,8 @@ impl MyCamApp {
         if let Some(mx) = ctx.input(|i| i.viewport().maximized) {
             self.is_maximized_state = mx;
         }
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.save_app_state(None);
+        if !self.is_maximized_state {
+            self.handle_window_resize_edges(&ctx, content_rect);
         }
 
         let outer_frame = Frame::new().fill(Palette::WINDOW_BG).inner_margin(Margin::ZERO);
@@ -406,12 +427,7 @@ impl MyCamApp {
             .frame(outer_frame)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let top_bar_rect = ui.available_rect_before_wrap();
-                ui.painter().hline(
-                    top_bar_rect.x_range(),
-                    top_bar_rect.min.y + 0.5,
-                    egui::Stroke::new(1.0, Palette::TITLEBAR_BORDER),
-                );
+                self.show_titlebar(ui);
 
                 Frame::new()
                     .fill(Palette::WINDOW_BG)
@@ -570,6 +586,61 @@ impl MyCamApp {
         }
     }
 
+    fn handle_window_resize_edges(&self, ctx: &egui::Context, win_rect: Rect) {
+        let edge = 5.0f32;
+        let corner = 12.0f32;
+        let (hover_pos, pressed) =
+            ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
+        let Some(p) = hover_pos else {
+            return;
+        };
+
+        // Never hijack cursor or resize clicks away from top-right Minimize / Maximize / Close buttons.
+        if p.x >= win_rect.max.x - titlebar::CAPTION_BUTTONS_WIDTH
+            && p.y <= win_rect.min.y + titlebar::TITLEBAR_HEIGHT
+        {
+            return;
+        }
+
+        let detect = |pt: Pos2| -> Option<(ResizeDirection, CursorIcon)> {
+            let near_left = pt.x <= win_rect.min.x + edge;
+            let near_right = pt.x >= win_rect.max.x - edge;
+            let near_top = pt.y <= win_rect.min.y + edge;
+            let near_bottom = pt.y >= win_rect.max.y - edge;
+            let in_left_c = pt.x <= win_rect.min.x + corner;
+            let in_right_c = pt.x >= win_rect.max.x - corner;
+            let in_top_c = pt.y <= win_rect.min.y + corner;
+            let in_bottom_c = pt.y >= win_rect.max.y - corner;
+
+            if (near_top && in_left_c) || (near_left && in_top_c) {
+                Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe))
+            } else if (near_top && in_right_c) || (near_right && in_top_c) {
+                Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw))
+            } else if (near_bottom && in_left_c) || (near_left && in_bottom_c) {
+                Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw))
+            } else if (near_bottom && in_right_c) || (near_right && in_bottom_c) {
+                Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe))
+            } else if near_top {
+                Some((ResizeDirection::North, CursorIcon::ResizeNorth))
+            } else if near_bottom {
+                Some((ResizeDirection::South, CursorIcon::ResizeSouth))
+            } else if near_left {
+                Some((ResizeDirection::West, CursorIcon::ResizeWest))
+            } else if near_right {
+                Some((ResizeDirection::East, CursorIcon::ResizeEast))
+            } else {
+                None
+            }
+        };
+
+        if let Some((dir, icon)) = detect(p) {
+            ctx.set_cursor_icon(icon);
+            if pressed {
+                ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+            }
+        }
+    }
+
     fn populate_canvas_context_menu(
         ui: &mut egui::Ui,
         ctx: &egui::Context,
@@ -654,13 +725,7 @@ impl MyCamApp {
 
     fn dispatch_canvas_action(&mut self, act: &str, tid: Option<u64>) {
         match (act, tid) {
-            ("interact", Some(id)) => {
-                if let Some(sc) = self.scene_manager.active_scene_mut()
-                    && let Some(item) = sc.find_item_mut(id)
-                {
-                    item.open_interact_window();
-                }
-            }
+            ("interact", Some(id)) => self.open_interact_for_item(id),
             ("props", Some(id)) => self.open_properties_for_item(id),
             ("mute", Some(id)) => {
                 if let Some(sc) = self.scene_manager.active_scene_mut()
@@ -755,6 +820,12 @@ impl eframe::App for MyCamApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.modal_owner_disabled
+            && let Some(hwnd) = self.main_hwnd_raw
+        {
+            titlebar::set_window_modal_disabled(hwnd, false);
+            self.modal_owner_disabled = false;
+        }
         self.save_app_state(None);
         self.vcam_pump.shutdown();
         self.scene_manager.clear();

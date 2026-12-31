@@ -221,7 +221,7 @@ fn step_app_frames(ctx: &egui::Context, app: &mut MyCamApp, count: usize) {
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(1120.0, 708.0),
+            egui::vec2(1120.0, 740.0),
         ));
         let mut out = ctx.run_ui(raw, |ui| {
             app.render_ui(ui);
@@ -249,6 +249,10 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
 
     // Verify all core UI elements & button labels rendered with positive non-zero geometry
     let expected_widgets = [
+        "titlebar",
+        "titlebar_min_btn",
+        "titlebar_max_btn",
+        "titlebar_close_btn",
         "status_badge",
         "controls_panel",
         "vcam_toggle_btn",
@@ -357,6 +361,8 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
 
     assert_eq!(app.audit.status_badge, "OFFLINE");
     assert_eq!(app.audit.widgets["vcam_toggle_btn"].text, "Start Virtual Camera");
+    let close_w = &app.audit.widgets["titlebar_close_btn"];
+    assert!((close_w.y - 0.0).abs() < 0.5 && (close_w.x + close_w.width - 1120.0).abs() < 0.5);
     assert_eq!(app.audit.media_bar_page, "transport");
     assert_eq!(app.audit.speed_label, "1x");
     assert_eq!(app.audit.time_label, "00:00:00 / 00:00:00");
@@ -484,6 +490,20 @@ fn test_browser_interact_reopen_multiple_times() {
     dlg.show_interact();
     let rc1 = wait_pos(true);
     assert!(rc1.right - rc1.left >= 640 && rc1.bottom - rc1.top >= 460);
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongPtrW, IsIconic, SC_MINIMIZE, SendMessageW, WM_SYSCOMMAND,
+            WS_MINIMIZEBOX,
+        };
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        assert_eq!(
+            style & WS_MINIMIZEBOX.0,
+            0,
+            "Interact window must not expose Minimize button"
+        );
+        let _ = SendMessageW(hwnd, WM_SYSCOMMAND, Some(windows::Win32::Foundation::WPARAM(SC_MINIMIZE as usize)), None);
+        assert!(!IsIconic(hwnd).as_bool(), "SC_MINIMIZE must be ignored on modal Interact window");
+    }
     let mut got_live_frame_while_open = false;
     for _ in 0..80 {
         if dlg.request_frame_capture().is_some() {

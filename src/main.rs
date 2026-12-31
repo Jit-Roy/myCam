@@ -119,7 +119,7 @@ fn main() -> eframe::Result<()> {
             AppCacheManager::ensure_window_on_screen(w.x, w.y, w.width, w.height);
         (Some(ax as f32), Some(ay as f32), aw as f32, ah as f32, w.is_maximized)
     } else {
-        (None, None, 1120.0, 708.0, false)
+        (None, None, 1120.0, 740.0, false)
     };
     if let Some((ow, oh)) = cfg.window_size_override {
         init_w = ow;
@@ -129,6 +129,7 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = ViewportBuilder::default()
         .with_title("myCam - Virtual Camera Studio")
+        .with_decorations(false)
         .with_inner_size([init_w.max(760.0), init_h.max(520.0)])
         .with_min_inner_size([760.0, 520.0])
         .with_maximized(init_max);

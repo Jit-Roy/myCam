@@ -18,12 +18,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
     GetWindowTextLengthW, GetWindowTextW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
     HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IsZoomed, LoadCursorW,
-    NCCALCSIZE_PARAMS, PostMessageW, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOCOPYBITS, SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE,
-    WM_CREATE,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT,
-    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDPROC,
+    NCCALCSIZE_PARAMS, PostMessageW, SC_MINIMIZE, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CHAR,
+    WM_CLOSE, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCPAINT, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDPROC,
 };
 use windows_core::PCWSTR;
 
@@ -31,13 +30,12 @@ use super::interact::{IDT_ACK_TIMER, IDT_METER_TIMER, WM_APP_ACK, WM_APP_CMD};
 use super::poll_webview_audio_meter;
 use super::webview_host::{
     WebViewHostState, addr_bar_outer_rect, flush_screencast_ack, header_button_rects,
-    layout_host_children, process_pending_cmds, sync_screencast_state,
+    layout_host_children, process_pending_cmds, release_interact_owner_link, sync_screencast_state,
 };
 use super::TITLEBAR_H;
 
 pub const IDC_ADDR_EDIT: usize = 101;
 pub const IDC_RELOAD_BTN: usize = 102;
-pub const IDC_MIN_BTN: usize = 103;
 pub const IDC_MAX_BTN: usize = 104;
 pub const IDC_CLOSE_BTN: usize = 105;
 
@@ -48,13 +46,11 @@ fn pt_in_rect(rc: RECT, x: i32, y: i32) -> bool {
 }
 
 fn hit_header_button(cw: i32, x: i32, y: i32) -> usize {
-    let (reload_rc, min_rc, max_rc, close_rc) = header_button_rects(cw);
+    let (reload_rc, max_rc, close_rc) = header_button_rects(cw);
     if pt_in_rect(close_rc, x, y) {
         IDC_CLOSE_BTN
     } else if pt_in_rect(max_rc, x, y) {
         IDC_MAX_BTN
-    } else if pt_in_rect(min_rc, x, y) {
-        IDC_MIN_BTN
     } else if pt_in_rect(reload_rc, x, y) {
         IDC_RELOAD_BTN
     } else {
@@ -179,36 +175,62 @@ unsafe fn paint_header_button(
         let _ = DeleteObject(bg_brush.into());
 
         let old_bk = SetBkMode(hdc, TRANSPARENT);
-        let old_tc = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
-        let (label, use_icon_font) = match cid {
-            IDC_RELOAD_BTN => ("Reload", false),
-            IDC_MIN_BTN => ("\u{E921}", true),
-            IDC_MAX_BTN => (
-                if IsZoomed(st.hwnd).as_bool() {
-                    "\u{E923}"
-                } else {
-                    "\u{E922}"
-                },
-                true,
-            ),
-            IDC_CLOSE_BTN => ("\u{E8BB}", true),
-            _ => ("", false),
-        };
-        let font = if use_icon_font {
-            st.icon_font
-        } else {
-            st.ui_bold_font
-        };
-        let old_font = SelectObject(hdc, HGDIOBJ(font.0));
-        let mut wide: Vec<u16> = label.encode_utf16().collect();
-        let mut text_rc = rc;
-        let _ = DrawTextW(
+        let old_tc = SetTextColor(
             hdc,
-            &mut wide,
-            &mut text_rc,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            COLORREF(if hovered { 0x00FF_FFFF } else { 0x00CC_CCCC }),
         );
-        SelectObject(hdc, old_font);
+        if is_reload {
+            let old_font = SelectObject(hdc, HGDIOBJ(st.ui_bold_font.0));
+            let mut wide: Vec<u16> = "Reload".encode_utf16().collect();
+            let mut text_rc = rc;
+            let _ = DrawTextW(
+                hdc,
+                &mut wide,
+                &mut text_rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(hdc, old_font);
+        } else {
+            let icon_col = if hovered {
+                COLORREF(0x00FF_FFFF)
+            } else {
+                COLORREF(0x00CC_CCCC)
+            };
+            let pen = CreatePen(PS_SOLID, 1, icon_col);
+            let old_pen = SelectObject(hdc, HGDIOBJ(pen.0));
+            let cx = (rc.left + rc.right) / 2;
+            let cy = (rc.top + rc.bottom) / 2;
+            if is_close {
+                let _ = MoveToEx(hdc, cx - 4, cy - 4, None);
+                let _ = LineTo(hdc, cx + 5, cy + 5);
+                let _ = MoveToEx(hdc, cx + 4, cy - 4, None);
+                let _ = LineTo(hdc, cx - 5, cy + 5);
+            } else if IsZoomed(st.hwnd).as_bool() {
+                // VS Code / Antigravity crisp Restore icon (two overlapping squares)
+                let back_pen = CreatePen(PS_SOLID, 1, icon_col);
+                let _ = SelectObject(hdc, HGDIOBJ(back_pen.0));
+                let _ = MoveToEx(hdc, cx - 2, cy - 4, None);
+                let _ = LineTo(hdc, cx + 4, cy - 4);
+                let _ = LineTo(hdc, cx + 4, cy + 2);
+                let _ = SelectObject(hdc, HGDIOBJ(pen.0));
+                let _ = DeleteObject(back_pen.into());
+
+                let _ = MoveToEx(hdc, cx - 4, cy - 2, None);
+                let _ = LineTo(hdc, cx + 2, cy - 2);
+                let _ = LineTo(hdc, cx + 2, cy + 4);
+                let _ = LineTo(hdc, cx - 4, cy + 4);
+                let _ = LineTo(hdc, cx - 4, cy - 2);
+            } else {
+                // VS Code / Antigravity crisp Maximize square
+                let _ = MoveToEx(hdc, cx - 4, cy - 4, None);
+                let _ = LineTo(hdc, cx + 4, cy - 4);
+                let _ = LineTo(hdc, cx + 4, cy + 4);
+                let _ = LineTo(hdc, cx - 4, cy + 4);
+                let _ = LineTo(hdc, cx - 4, cy - 4);
+            }
+            SelectObject(hdc, old_pen);
+            let _ = DeleteObject(pen.into());
+        }
         SetTextColor(hdc, old_tc);
         SetBkMode(hdc, BACKGROUND_MODE(old_bk as u32));
     }
@@ -293,7 +315,7 @@ pub unsafe extern "system" fn webview_wndproc(
                 st.interactive_visible = false;
                 st.hovered_btn = 0;
                 st.pressed_btn = 0;
-                st.interact_open_flag.store(false, Ordering::Relaxed);
+                st.interact_open_flag.store(false, Ordering::Release);
                 if IsZoomed(st.hwnd).as_bool() {
                     let _ = ShowWindow(st.hwnd, SW_RESTORE);
                 }
@@ -307,6 +329,7 @@ pub unsafe extern "system" fn webview_wndproc(
                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
                 );
                 let _ = ShowWindow(st.hwnd, SW_SHOWNOACTIVATE);
+                release_interact_owner_link(st);
                 layout_host_children(state_ptr);
                 if let Some(ref ctrl) = st.controller {
                     let _ = ctrl.NotifyParentWindowPositionChanged();
@@ -314,6 +337,7 @@ pub unsafe extern "system" fn webview_wndproc(
                 sync_screencast_state(st, true);
                 LRESULT(0)
             }
+            WM_SYSCOMMAND if (wparam.0 & 0xFFF0) == SC_MINIMIZE as usize => LRESULT(0),
             WM_DESTROY => LRESULT(0),
             WM_ERASEBKGND => {
                 let hdc = HDC(wparam.0 as *mut c_void);
@@ -443,9 +467,6 @@ pub unsafe extern "system" fn webview_wndproc(
                                     let _ = wv.Reload();
                                 }
                             }
-                            IDC_MIN_BTN => {
-                                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                            }
                             IDC_MAX_BTN => {
                                 let is_max = IsZoomed(hwnd).as_bool();
                                 let _ = ShowWindow(hwnd, if is_max { SW_RESTORE } else { SW_MAXIMIZE });
@@ -529,9 +550,8 @@ pub unsafe extern "system" fn webview_wndproc(
                     let _ = DeleteObject(ab_pen.into());
 
                     // Custom Obsidian Reload + Caption Buttons
-                    let (reload_rc, min_rc, max_rc, close_rc) = header_button_rects(cw);
+                    let (reload_rc, max_rc, close_rc) = header_button_rects(cw);
                     paint_header_button(hdc, st, IDC_RELOAD_BTN, reload_rc);
-                    paint_header_button(hdc, st, IDC_MIN_BTN, min_rc);
                     paint_header_button(hdc, st, IDC_MAX_BTN, max_rc);
                     paint_header_button(hdc, st, IDC_CLOSE_BTN, close_rc);
 
@@ -549,8 +569,13 @@ pub unsafe extern "system" fn webview_wndproc(
                 let _ = ScreenToClient(hwnd, &mut pt);
                 let mut rc = RECT::default();
                 let _ = GetClientRect(hwnd, &mut rc);
-                let border = 6;
+                let cw = rc.right - rc.left;
 
+                if pt.y >= 0 && pt.y < TITLEBAR_H && hit_header_button(cw, pt.x, pt.y) != 0 {
+                    return LRESULT(HTCLIENT as isize);
+                }
+
+                let border = 6;
                 let on_left = pt.x < border;
                 let on_right = pt.x >= rc.right - border;
                 let on_top = pt.y < border;
@@ -583,10 +608,6 @@ pub unsafe extern "system" fn webview_wndproc(
                     }
                 }
                 if pt.y >= 0 && pt.y < TITLEBAR_H {
-                    let cw = rc.right - rc.left;
-                    if hit_header_button(cw, pt.x, pt.y) != 0 {
-                        return LRESULT(HTCLIENT as isize);
-                    }
                     return LRESULT(HTCAPTION as isize);
                 }
                 LRESULT(HTCLIENT as isize)

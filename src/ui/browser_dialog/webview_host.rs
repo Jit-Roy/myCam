@@ -32,14 +32,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, CreateWindowExW, DestroyWindow, DispatchMessageW, ES_AUTOHSCROLL,
-    GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetMessageW, GetSystemMetrics, HWND_NOTOPMOST,
-    HWND_TOP, HWND_TOPMOST, IsIconic, IsZoomed, KillTimer, LoadCursorW, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowCursor, ShowWindow, TranslateMessage, WINDOW_STYLE, WM_SETFONT, WNDCLASSW,
-    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_THICKFRAME,
+    GWLP_HWNDPARENT, GWLP_USERDATA, GWLP_WNDPROC, GetClientRect, GetMessageW, GetSystemMetrics,
+    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IsIconic, IsZoomed, KillTimer, LoadCursorW, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowCursor, ShowWindow, TranslateMessage, WINDOW_STYLE,
+    WM_NULL, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 use windows_core::{HSTRING, Interface, PCWSTR};
 
@@ -56,7 +56,7 @@ use super::{
 
 pub fn addr_bar_outer_rect(cw: i32) -> RECT {
     let left = 204;
-    let right = (cw - 232).max(left + 80);
+    let right = (cw - 186).max(left + 80);
     RECT {
         left,
         top: 10,
@@ -65,7 +65,7 @@ pub fn addr_bar_outer_rect(cw: i32) -> RECT {
     }
 }
 
-pub fn header_button_rects(cw: i32) -> (RECT, RECT, RECT, RECT) {
+pub fn header_button_rects(cw: i32) -> (RECT, RECT, RECT) {
     let addr_outer = addr_bar_outer_rect(cw);
     let reload_rc = RECT {
         left: addr_outer.right + 8,
@@ -75,12 +75,6 @@ pub fn header_button_rects(cw: i32) -> (RECT, RECT, RECT, RECT) {
     };
     let cap_w = 46;
     let cap_h = TITLEBAR_H - 2;
-    let min_rc = RECT {
-        left: cw - cap_w * 3 - 1,
-        top: 1,
-        right: cw - cap_w * 2 - 1,
-        bottom: 1 + cap_h,
-    };
     let max_rc = RECT {
         left: cw - cap_w * 2 - 1,
         top: 1,
@@ -93,7 +87,7 @@ pub fn header_button_rects(cw: i32) -> (RECT, RECT, RECT, RECT) {
         right: cw - 1,
         bottom: 1 + cap_h,
     };
-    (reload_rc, min_rc, max_rc, close_rc)
+    (reload_rc, max_rc, close_rc)
 }
 
 pub struct WebViewHostState {
@@ -112,6 +106,7 @@ pub struct WebViewHostState {
     pub pressed_btn: usize,
 
     pub hwnd: HWND,
+    pub owner_hwnd: Option<isize>,
     pub addr_hwnd: HWND,
     pub dark_brush: HBRUSH,
     pub body_brush: HBRUSH,
@@ -219,7 +214,7 @@ pub fn run_webview_thread(
             WS_EX_TOOLWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title.as_ptr()),
-            WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
             -16000,
             -16000,
             render_w.max(100),
@@ -402,6 +397,7 @@ pub fn run_webview_thread(
             hovered_btn: 0,
             pressed_btn: 0,
             hwnd,
+            owner_hwnd: None,
             addr_hwnd,
             dark_brush,
             body_brush,
@@ -805,10 +801,16 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
         let st = &mut *state_ptr;
         while let Ok(cmd) = st.cmd_rx.try_recv() {
             match cmd {
-                BrowserCmd::ShowInteract => {
+                BrowserCmd::ShowInteract(owner_hwnd_opt) => {
                     st.interactive_visible = true;
                     st.hovered_btn = 0;
                     st.pressed_btn = 0;
+                    st.owner_hwnd = owner_hwnd_opt;
+                    if let Some(owner_raw) = owner_hwnd_opt
+                        && owner_raw != 0
+                    {
+                        SetWindowLongPtrW(st.hwnd, GWLP_HWNDPARENT, owner_raw);
+                    }
                     if IsIconic(st.hwnd).as_bool() || IsZoomed(st.hwnd).as_bool() {
                         let _ = ShowWindow(st.hwnd, SW_RESTORE);
                     }
@@ -884,7 +886,7 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                     st.interactive_visible = false;
                     st.hovered_btn = 0;
                     st.pressed_btn = 0;
-                    st.interact_open_flag.store(false, Ordering::Relaxed);
+                    st.interact_open_flag.store(false, Ordering::Release);
                     if IsZoomed(st.hwnd).as_bool() {
                         let _ = ShowWindow(st.hwnd, SW_RESTORE);
                     }
@@ -898,6 +900,7 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
                     );
                     let _ = ShowWindow(st.hwnd, SW_SHOWNOACTIVATE);
+                    release_interact_owner_link(st);
                     layout_host_children(state_ptr);
                     if let Some(ref ctrl) = st.controller {
                         let _ = ctrl.NotifyParentWindowPositionChanged();
@@ -967,6 +970,7 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                 }
                 BrowserCmd::Destroy => {
                     let _ = KillTimer(Some(st.hwnd), IDT_METER_TIMER);
+                    release_interact_owner_link(st);
                     if let Some(ctrl) = st.controller.take() {
                         let _ = ctrl.Close();
                     }
@@ -976,6 +980,23 @@ pub unsafe fn process_pending_cmds(state_ptr: *mut WebViewHostState) {
                     return;
                 }
             }
+        }
+    }
+}
+
+/// Clears the Win32 `GWLP_HWNDPARENT` owner link and wakes the main window asynchronously so it re-enables immediately.
+pub unsafe fn release_interact_owner_link(st: &mut WebViewHostState) {
+    unsafe {
+        SetWindowLongPtrW(st.hwnd, GWLP_HWNDPARENT, 0);
+        if let Some(owner_raw) = st.owner_hwnd.take()
+            && owner_raw != 0
+        {
+            let _ = PostMessageW(
+                Some(HWND(owner_raw as *mut c_void)),
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 }

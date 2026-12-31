@@ -32,7 +32,7 @@ pub fn ensure_webview2_browser_args() {
 }
 
 pub enum BrowserCmd {
-    ShowInteract,
+    ShowInteract(Option<isize>),
     HideInteract,
     SetLiveMode(bool),
     Navigate(String),
@@ -223,13 +223,21 @@ impl BrowserInteractDialog {
         self.send_cmd(BrowserCmd::SetLiveMode(live));
     }
 
+    pub fn is_interact_open(&self) -> bool {
+        self.interact_open_flag.load(Ordering::Acquire)
+    }
+
     pub fn show_interact(&mut self) {
+        self.show_interact_with_owner(None);
+    }
+
+    pub fn show_interact_with_owner(&mut self, owner_hwnd: Option<isize>) {
         self.is_open = true;
-        self.interact_open_flag.store(true, Ordering::Relaxed);
+        self.interact_open_flag.store(true, Ordering::Release);
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
-        self.send_cmd(BrowserCmd::ShowInteract);
+        self.send_cmd(BrowserCmd::ShowInteract(owner_hwnd));
     }
 
     pub fn hide_interact(&mut self) {
