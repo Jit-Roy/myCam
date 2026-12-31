@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -122,7 +122,7 @@ pub struct WebViewHostState {
     pub icon_font: HFONT,
 
     pub cmd_rx: mpsc::Receiver<BrowserCmd>,
-    pub latest_frame: Arc<Mutex<Option<FrameBuffer>>>,
+    pub latest_frame: Arc<Mutex<Option<Arc<FrameBuffer>>>>,
     pub navigated_url: Arc<Mutex<Option<String>>>,
     pub screencast_active_flag: Arc<AtomicBool>,
     pub interact_open_flag: Arc<AtomicBool>,
@@ -148,7 +148,8 @@ pub fn run_webview_thread(
     render_h: i32,
     audio_device_name: Option<String>,
     cmd_rx: mpsc::Receiver<BrowserCmd>,
-    latest_frame: Arc<Mutex<Option<FrameBuffer>>>,
+    latest_frame: Arc<Mutex<Option<Arc<FrameBuffer>>>>,
+    latest_frame_seq: Arc<AtomicU64>,
     navigated_url: Arc<Mutex<Option<String>>>,
     screencast_active_flag: Arc<AtomicBool>,
     interact_open_flag: Arc<AtomicBool>,
@@ -324,6 +325,7 @@ pub fn run_webview_thread(
         let dec_slot_w = Arc::clone(&decode_slot);
         let dec_stop_w = Arc::clone(&decode_stop);
         let dec_latest_w = Arc::clone(&latest_frame);
+        let dec_seq_w = Arc::clone(&latest_frame_seq);
         let dec_flag_w = Arc::clone(&screencast_active_flag);
         let dec_acks_w = Arc::clone(&pending_ack_sids);
         let dec_hwnd_raw = hwnd.0 as isize;
@@ -358,10 +360,15 @@ pub fn run_webview_thread(
                             && let Ok(img) = image::load_from_memory(&raw_bytes)
                         {
                             let rgb = img.into_rgb8();
-                            let fb = FrameBuffer::from_rgb(rgb.width(), rgb.height(), rgb.as_raw());
+                            let fb = Arc::new(FrameBuffer::from_rgb(
+                                rgb.width(),
+                                rgb.height(),
+                                rgb.as_raw(),
+                            ));
                             if let Ok(mut guard) = dec_latest_w.lock() {
                                 *guard = Some(fb);
                             }
+                            dec_seq_w.fetch_add(1, Ordering::Release);
                             dec_flag_w.store(true, Ordering::Relaxed);
                         }
                         if let Some(sid_val) = sid {

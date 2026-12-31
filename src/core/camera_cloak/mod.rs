@@ -88,6 +88,52 @@ pub fn get_placeholder_path() -> String {
 
 pub struct CameraCloak;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriverHealthReport {
+    pub checked: bool,
+    pub dll64_ok: bool,
+    pub dll32_ok: bool,
+    pub hkcu_clsid_ok: bool,
+    pub directshow_ok: bool,
+    pub hklm_clsid_ok: bool,
+    pub active_name: String,
+    pub detail: String,
+}
+
+impl Default for DriverHealthReport {
+    fn default() -> Self {
+        Self {
+            checked: false,
+            dll64_ok: false,
+            dll32_ok: false,
+            hkcu_clsid_ok: false,
+            directshow_ok: false,
+            hklm_clsid_ok: false,
+            active_name: "myCam Virtual Camera".to_string(),
+            detail: "Checking virtual camera driver...".to_string(),
+        }
+    }
+}
+
+impl DriverHealthReport {
+    /// True when the essential per-user DirectShow / 64-bit COM virtual camera registration is ready.
+    pub fn is_healthy(&self) -> bool {
+        self.checked && self.dll64_ok && self.hkcu_clsid_ok && self.directshow_ok
+    }
+
+    pub fn summary_label(&self) -> &'static str {
+        if !self.checked {
+            "Checking..."
+        } else if self.is_healthy() {
+            "Driver Ready"
+        } else if !self.dll64_ok {
+            "DLL Missing"
+        } else {
+            "Needs Repair"
+        }
+    }
+}
+
 impl CameraCloak {
     pub fn notify_system_device_change() {
         unsafe {
@@ -121,8 +167,14 @@ impl CameraCloak {
         let existing_drv = read_reg_sz(HKEY_CURRENT_USER, &hkcu_clsid_64, None).unwrap_or_default();
         let norm_existing = existing_drv.replace('/', "\\").to_lowercase();
         let norm_d64 = driver_64.replace('/', "\\").to_lowercase();
+        let hkcu_inst = format!(
+            r"Software\Classes\CLSID\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
+        );
+        let existing_inst_clsid =
+            read_reg_sz(HKEY_CURRENT_USER, &hkcu_inst, Some("CLSID")).unwrap_or_default();
         if !norm_existing.is_empty()
             && norm_existing == norm_d64
+            && existing_inst_clsid.eq_ignore_ascii_case(CLSID_OBS_VIRTUAL_CAM)
             && clean_name == Self::get_current_name()
         {
             if broadcast_if_unchanged {
@@ -349,6 +401,89 @@ impl CameraCloak {
             }
             let _ = fs::write(&stamp_path, &stamp);
         }
+    }
+
+    /// Inspects driver DLL presence and DirectShow/COM registry entries.
+    pub fn check_driver_health() -> DriverHealthReport {
+        let driver_64 = get_driver_path(true);
+        let driver_32 = get_driver_path(false);
+        let dll64_ok = std::path::Path::new(&driver_64).is_file();
+        let dll32_ok = std::path::Path::new(&driver_32).is_file();
+
+        let hkcu_clsid_64 =
+            format!(r"Software\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32");
+        let reg_drv64 = read_reg_sz(HKEY_CURRENT_USER, &hkcu_clsid_64, None).unwrap_or_default();
+        let norm = |p: &str| p.replace('/', "\\").to_lowercase();
+        let hkcu_clsid_ok = !reg_drv64.is_empty()
+            && std::path::Path::new(&reg_drv64).is_file()
+            && (!dll64_ok || norm(&reg_drv64) == norm(&driver_64));
+
+        let hkcu_inst = format!(
+            r"Software\Classes\CLSID\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}"
+        );
+        let hkcr_inst =
+            format!(r"CLSID\{CLSID_VIDEO_DEVICE_CATEGORY}\Instance\{CLSID_OBS_VIRTUAL_CAM}");
+        let inst_clsid = read_reg_sz(HKEY_CURRENT_USER, &hkcu_inst, Some("CLSID"))
+            .or_else(|| read_reg_sz(HKEY_CLASSES_ROOT, &hkcr_inst, Some("CLSID")))
+            .unwrap_or_default();
+        let friendly = read_reg_sz(HKEY_CURRENT_USER, &hkcu_inst, Some("FriendlyName"))
+            .or_else(|| read_reg_sz(HKEY_CLASSES_ROOT, &hkcr_inst, Some("FriendlyName")))
+            .unwrap_or_default();
+        let directshow_ok =
+            inst_clsid.eq_ignore_ascii_case(CLSID_OBS_VIRTUAL_CAM) && !friendly.trim().is_empty();
+
+        let hklm_clsid = format!(r"SOFTWARE\Classes\CLSID\{CLSID_OBS_VIRTUAL_CAM}\InprocServer32");
+        let hklm_drv = read_reg_sz(HKEY_LOCAL_MACHINE, &hklm_clsid, None).unwrap_or_default();
+        let hklm_clsid_ok = !hklm_drv.is_empty() && std::path::Path::new(&hklm_drv).is_file();
+
+        let active_name = if friendly.trim().is_empty() {
+            Self::get_current_name()
+        } else {
+            friendly
+        };
+
+        let mut issues = Vec::new();
+        if !dll64_ok {
+            issues.push("64-bit mycam-module64.dll missing");
+        }
+        if !dll32_ok {
+            issues.push("32-bit mycam-module32.dll missing");
+        }
+        if !hkcu_clsid_ok {
+            issues.push("HKCU COM InprocServer32 path missing or stale");
+        }
+        if !directshow_ok {
+            issues.push("DirectShow Video Capture category entry missing");
+        }
+
+        let detail = if issues.is_empty() {
+            "All driver DLLs and DirectShow registration checks passed.".to_string()
+        } else {
+            issues.join("; ")
+        };
+
+        DriverHealthReport {
+            checked: true,
+            dll64_ok,
+            dll32_ok,
+            hkcu_clsid_ok,
+            directshow_ok,
+            hklm_clsid_ok,
+            active_name,
+            detail,
+        }
+    }
+
+    /// Re-applies driver registration and broadcasts `WM_DEVICECHANGE`, then returns updated health.
+    pub fn repair_driver(current_name: &str) -> DriverHealthReport {
+        Self::sanitize_placeholder_image();
+        let target = if current_name.trim().is_empty() {
+            "myCam Virtual Camera"
+        } else {
+            current_name.trim()
+        };
+        Self::set_name(target, true);
+        Self::check_driver_health()
     }
 
     pub fn ensure_stealth_applied() {

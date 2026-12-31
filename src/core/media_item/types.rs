@@ -177,7 +177,7 @@ pub struct SharedAudioState {
 }
 
 pub struct VideoWorkerShared {
-    pub latest_frame: Mutex<Option<FrameBuffer>>,
+    pub latest_frame: Mutex<Option<Arc<FrameBuffer>>>,
     pub frame_seq: AtomicU64,
     pub current_time_ms: AtomicI64,
     pub is_playing: AtomicBool,

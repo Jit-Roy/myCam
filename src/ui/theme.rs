@@ -640,6 +640,26 @@ pub fn styled_combo(
     chevron: Option<(egui::TextureId, Vec2)>,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
+    styled_combo_with_popup_width(
+        ui,
+        id_salt,
+        desired_size,
+        desired_size.x,
+        selected_text,
+        chevron,
+        add_contents,
+    )
+}
+
+pub fn styled_combo_with_popup_width(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    desired_size: Vec2,
+    popup_width: f32,
+    selected_text: &str,
+    chevron: Option<(egui::TextureId, Vec2)>,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(desired_size, Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered();
@@ -696,7 +716,7 @@ pub fn styled_combo(
     let popup_id = ui.make_persistent_id(id_salt);
     egui::Popup::from_toggle_button_response(&response)
         .id(popup_id)
-        .width(desired_size.x)
+        .width(popup_width)
         .frame(
             Frame::new()
                 .fill(Palette::SURFACE_ALT_BG)

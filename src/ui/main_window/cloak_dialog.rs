@@ -139,6 +139,56 @@ impl MyCamApp {
 
                         Frame::new()
                             .fill(Palette::SURFACE_ALT_BG)
+                            .stroke(Stroke::new(1.0, Palette::WIDGET_BORDER))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width((preset_w - 20.0).max(200.0));
+                                let healthy = self.driver_health.is_healthy();
+                                let dot_col = if !self.driver_health.checked {
+                                    Palette::TEXT_MUTED
+                                } else if healthy {
+                                    Color32::from_rgb(0x4a, 0xde, 0x80)
+                                } else if !self.driver_health.dll64_ok {
+                                    Color32::from_rgb(0xef, 0x44, 0x44)
+                                } else {
+                                    Color32::from_rgb(0xf5, 0x9e, 0x0b)
+                                };
+                                ui.horizontal(|ui| {
+                                    let (dot_rect, _) =
+                                        ui.allocate_exact_size(vec2(10.0, 14.0), egui::Sense::hover());
+                                    ui.painter()
+                                        .circle_filled(dot_rect.center(), 4.0, dot_col);
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Driver Health: {}",
+                                            self.driver_health.summary_label()
+                                        ))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(Palette::TEXT_PRIMARY),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add_sized(
+                                                vec2(106.0, 24.0),
+                                                theme::dark_button("Repair Driver"),
+                                            )
+                                            .clicked()
+                                        {
+                                            action = CloakAction::RepairDriver;
+                                        }
+                                    });
+                                });
+                                ui.label(
+                                    RichText::new(&self.driver_health.detail)
+                                        .size(11.0)
+                                        .color(Palette::TEXT_MUTED),
+                                );
+                            });
+
+                        Frame::new()
+                            .fill(Palette::SURFACE_ALT_BG)
                             .stroke(Stroke::new(1.0, Palette::SUBTLE_BORDER))
                             .corner_radius(CornerRadius::same(4))
                             .inner_margin(Margin::same(10))

@@ -20,7 +20,7 @@ impl MediaItem {
     }
 
     pub(crate) fn build_placeholder_frame(&mut self, text: &str, w: u32, h: u32) {
-        self.current_frame = Some(render_placeholder_frame(text, w, h));
+        self.current_frame = Some(Arc::new(render_placeholder_frame(text, w, h)));
     }
 
     pub(crate) fn mark_missing(&mut self) {
@@ -70,7 +70,7 @@ impl MediaItem {
                         self.pos_x = (canvas_w as f64 - self.width) / 2.0;
                         self.pos_y = (canvas_h as f64 - self.height) / 2.0;
                     }
-                    self.current_frame = Some(FrameBuffer::from_rgba(w, h, rgba_img.into_raw()));
+                    self.current_frame = Some(Arc::new(FrameBuffer::from_rgba(w, h, rgba_img.into_raw())));
                 } else {
                     self.is_missing = true;
                     self.media_status = if !exists {
@@ -122,7 +122,7 @@ impl MediaItem {
                     if let Ok(Some((fb, pts))) =
                         unsafe { read_next_video_frame(&reader, w, h, default_stride) }
                     {
-                        self.current_frame = Some(fb);
+                        self.current_frame = Some(Arc::new(fb));
                         if init_ms > 0 {
                             init_pts = pts.max(init_ms);
                         }
@@ -249,7 +249,7 @@ impl MediaItem {
                 for px in rgba.chunks_exact_mut(4) {
                     px[3] = 0;
                 }
-                self.current_frame = Some(FrameBuffer::from_rgba(nw, nh, rgba));
+                self.current_frame = Some(Arc::new(FrameBuffer::from_rgba(nw, nh, rgba)));
             }
         }
     }

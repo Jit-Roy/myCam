@@ -789,3 +789,240 @@ fn test_compact_canvas_hides_status_badge_and_reclaims_width() {
         "expected vertically centered canvas on narrow windows"
     );
 }
+
+#[test]
+fn test_vcam_writer_repeat_last_frame_and_pump_heartbeat_freeze() {
+    use std::sync::Arc;
+    use mycam::core::virtualcam_ipc::{
+        MyCamWriter, PumpLayer, PumpLayerSource, VcamPump, VcamSceneSnapshot,
+    };
+
+    let writer = Arc::new(MyCamWriter::new(320, 240, 30));
+    if !writer.start() {
+        panic!("MyCamWriter::start() failed in test");
+    }
+
+    writer.write_standby_frame();
+    assert!(!writer.has_live_frame());
+    assert!(!writer.repeat_last_frame());
+
+    let bgr = vec![64u8; 320 * 240 * 3];
+    writer.write_frame(&bgr, 320, 240);
+    assert!(writer.has_live_frame());
+    let c_after_write = writer.write_counter();
+    for _ in 0..4 {
+        assert!(writer.repeat_last_frame());
+    }
+    assert_eq!(writer.write_counter(), c_after_write + 4);
+
+    writer.write_standby_frame();
+    assert!(!writer.has_live_frame());
+    assert!(!writer.repeat_last_frame());
+
+    let init_snap = VcamSceneSnapshot {
+        canvas_w: 320,
+        canvas_h: 240,
+        fps: 30,
+        is_live: false,
+        is_frozen: false,
+        revision: 1,
+        layers: Vec::new(),
+    };
+    let mut pump = VcamPump::start(Some(Arc::clone(&writer)), init_snap);
+    let c_standby_start = writer.write_counter();
+    std::thread::sleep(std::time::Duration::from_millis(650));
+    assert!(
+        writer.write_counter() > c_standby_start,
+        "expected offline standby heartbeat (~500ms) to increment shared memory counter"
+    );
+
+    let red_fb = Arc::new(FrameBuffer::from_rgba(
+        64,
+        64,
+        [255, 0, 0, 255].repeat(64 * 64),
+    ));
+    pump.update_snapshot(VcamSceneSnapshot {
+        canvas_w: 320,
+        canvas_h: 240,
+        fps: 30,
+        is_live: true,
+        is_frozen: false,
+        revision: 2,
+        layers: vec![PumpLayer {
+            id: 1,
+            visible: true,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            width: 320.0,
+            height: 240.0,
+            rotation: 0.0,
+            flip_h: false,
+            flip_v: false,
+            source: PumpLayerSource::Static(Some(red_fb)),
+        }],
+    });
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    assert!(writer.has_live_frame(), "background pump should emit live NV12 frames");
+    let c_live = writer.write_counter();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(
+        writer.write_counter() > c_live,
+        "static live scene should advance counter via NV12 repeat cache"
+    );
+
+    pump.update_snapshot(VcamSceneSnapshot {
+        canvas_w: 320,
+        canvas_h: 240,
+        fps: 30,
+        is_live: true,
+        is_frozen: true,
+        revision: 3,
+        layers: Vec::new(),
+    });
+    let c_frozen = writer.write_counter();
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(
+        writer.write_counter() > c_frozen && writer.has_live_frame(),
+        "frozen output should keep repeating last live frame even when scene changes"
+    );
+
+    pump.shutdown();
+    writer.stop();
+}
+
+#[test]
+fn test_camera_cloak_check_driver_health_report() {
+    use mycam::core::camera_cloak::{CameraCloak, get_driver_path};
+
+    let rep = CameraCloak::check_driver_health();
+    assert!(!rep.detail.is_empty());
+    let expected_dll64 = std::path::Path::new(&get_driver_path(true)).is_file();
+    assert_eq!(rep.dll64_ok, expected_dll64);
+    assert!(matches!(
+        rep.summary_label(),
+        "Driver Ready" | "DLL Missing" | "Needs Repair"
+    ));
+}
+
+fn run_headless_frame(
+    ctx: &egui::Context,
+    app: &mut MyCamApp,
+    raw_input: egui::RawInput,
+) {
+    let mut out = ctx.run_ui(raw_input, |ui| app.render_ui(ui));
+    out.textures_delta.clear();
+}
+
+#[test]
+fn test_layer_lock_toggle_blocks_edits_and_exposes_ui_state() {
+    let tmp_dir = make_temp_dir("layer_lock_ui");
+    let img_path = create_test_png(&tmp_dir, "lock_sample.png", 320, 180, [40, 180, 90, 255]);
+
+    let cfg = MyCamAppConfig {
+        config_dir: Some(tmp_dir.clone()),
+        seed_media: vec![img_path.to_string_lossy().into_owned()],
+        enable_persistence: false,
+        enable_vcam_ipc: false,
+        enable_registry_writes: false,
+        ..Default::default()
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = MyCamApp::new(&ctx, cfg);
+
+    let (orig_x, orig_y, orig_w, orig_h, orig_fh, id) = {
+        let it = app.selected_item().expect("seeded item selected");
+        (it.pos_x, it.pos_y, it.width, it.height, it.flip_h, it.id)
+    };
+
+    app.toggle_item_lock(id);
+    assert!(app.selected_item().unwrap().locked);
+
+    // Locked source should ignore transform/placing helpers cleanly
+    app.stretch_selected();
+    app.center_selected();
+    app.fit_selected();
+    app.flip_h_selected();
+    let it_after_locked = app.selected_item().unwrap();
+    assert_eq!((it_after_locked.pos_x, it_after_locked.pos_y), (orig_x, orig_y));
+    assert_eq!((it_after_locked.width, it_after_locked.height), (orig_w, orig_h));
+    assert_eq!(it_after_locked.flip_h, orig_fh);
+
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 800.0),
+        )),
+        ..Default::default()
+    };
+    run_headless_frame(&ctx, &mut app, raw_input.clone());
+
+    assert!(app.audit.sources[0].contains("(Locked)"));
+    assert_eq!(app.audit.widgets["lock_toggle_btn"].text, "Unlock Layer");
+    assert!(!app.audit.widgets["spin_x"].enabled);
+    assert!(!app.audit.widgets["btn_fit"].enabled);
+
+    app.toggle_item_lock(id);
+    run_headless_frame(&ctx, &mut app, raw_input);
+    assert_eq!(app.audit.widgets["lock_toggle_btn"].text, "Lock Layer");
+    assert!(app.audit.widgets["spin_x"].enabled);
+    assert!(app.audit.widgets["btn_fit"].enabled);
+
+    app.stretch_selected();
+    let it_unlocked = app.selected_item().unwrap();
+    assert_eq!((it_unlocked.width, it_unlocked.height), (1280.0, 720.0));
+
+    app.scene_manager.clear();
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_freeze_output_toggle_state_and_offline_reset() {
+    let tmp_dir = make_temp_dir("freeze_ui");
+    let cfg = MyCamAppConfig {
+        config_dir: Some(tmp_dir.clone()),
+        enable_persistence: false,
+        enable_vcam_ipc: false,
+        enable_registry_writes: false,
+        ..Default::default()
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = MyCamApp::new(&ctx, cfg);
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 800.0),
+        )),
+        ..Default::default()
+    };
+
+    // Offline: cannot freeze
+    app.toggle_output_freeze();
+    assert!(!app.is_output_frozen);
+    run_headless_frame(&ctx, &mut app, raw_input.clone());
+    assert_eq!(app.audit.status_badge, "OFFLINE");
+    assert!(!app.audit.widgets["freeze_toggle_btn"].enabled);
+
+    // Go live then freeze
+    app.toggle_virtual_camera();
+    run_headless_frame(&ctx, &mut app, raw_input.clone());
+    assert_eq!(app.audit.status_badge, "LIVE");
+    assert!(app.audit.widgets["freeze_toggle_btn"].enabled);
+
+    app.toggle_output_freeze();
+    assert!(app.is_output_frozen);
+    run_headless_frame(&ctx, &mut app, raw_input.clone());
+    assert_eq!(app.audit.status_badge, "FROZEN");
+    assert_eq!(app.audit.widgets["freeze_toggle_btn"].text, "Frozen");
+
+    // Going offline resets freeze state
+    app.toggle_virtual_camera();
+    assert!(!app.is_live);
+    assert!(!app.is_output_frozen);
+    run_headless_frame(&ctx, &mut app, raw_input);
+    assert_eq!(app.audit.status_badge, "OFFLINE");
+
+    app.scene_manager.clear();
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

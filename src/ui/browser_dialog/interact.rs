@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -60,7 +60,9 @@ pub struct BrowserInteractDialog {
     pub muted: bool,
     pub volume: f32,
 
-    latest_frame: Arc<Mutex<Option<FrameBuffer>>>,
+    latest_frame: Arc<Mutex<Option<Arc<FrameBuffer>>>>,
+    latest_frame_seq: Arc<AtomicU64>,
+    last_consumed_seq: u64,
     navigated_url: Arc<Mutex<Option<String>>>,
     screencast_active_flag: Arc<AtomicBool>,
     interact_open_flag: Arc<AtomicBool>,
@@ -79,6 +81,7 @@ impl BrowserInteractDialog {
         audio_device_name: Option<&str>,
     ) -> Self {
         let latest_frame = Arc::new(Mutex::new(None));
+        let latest_frame_seq = Arc::new(AtomicU64::new(0));
         let navigated_url = Arc::new(Mutex::new(None));
         let screencast_active_flag = Arc::new(AtomicBool::new(false));
         let interact_open_flag = Arc::new(AtomicBool::new(false));
@@ -94,6 +97,7 @@ impl BrowserInteractDialog {
         let t_audio = audio_device_name.map(|s| s.to_string());
 
         let f_clone = Arc::clone(&latest_frame);
+        let f_seq_clone = Arc::clone(&latest_frame_seq);
         let n_clone = Arc::clone(&navigated_url);
         let s_clone = Arc::clone(&screencast_active_flag);
         let o_clone = Arc::clone(&interact_open_flag);
@@ -104,8 +108,8 @@ impl BrowserInteractDialog {
             .name(format!("myCam-webview-{}", name))
             .spawn(move || {
                 run_webview_thread(
-                    t_name, t_url, t_w, t_h, t_audio, cmd_rx, f_clone, n_clone, s_clone, o_clone,
-                    a_clone, h_clone,
+                    t_name, t_url, t_w, t_h, t_audio, cmd_rx, f_clone, f_seq_clone, n_clone,
+                    s_clone, o_clone, a_clone, h_clone,
                 );
             })
             .ok();
@@ -121,6 +125,8 @@ impl BrowserInteractDialog {
             muted: false,
             volume: 1.0,
             latest_frame,
+            latest_frame_seq,
+            last_consumed_seq: 0,
             navigated_url,
             screencast_active_flag,
             interact_open_flag,
@@ -169,10 +175,21 @@ impl BrowserInteractDialog {
         self.thread_hwnd.lock().ok().and_then(|g| *g)
     }
 
-    pub fn request_frame_capture(&mut self) -> Option<FrameBuffer> {
+    pub fn clone_frame_source(
+        &self,
+    ) -> (Arc<Mutex<Option<Arc<FrameBuffer>>>>, Arc<AtomicU64>) {
+        (Arc::clone(&self.latest_frame), Arc::clone(&self.latest_frame_seq))
+    }
+
+    pub fn request_frame_capture(&mut self) -> Option<Arc<FrameBuffer>> {
         self.is_open = self.interact_open_flag.load(Ordering::Relaxed);
-        if let Ok(mut guard) = self.latest_frame.lock() {
-            return guard.take();
+        let seq = self.latest_frame_seq.load(Ordering::Acquire);
+        if seq > self.last_consumed_seq
+            && let Ok(guard) = self.latest_frame.lock()
+            && let Some(ref fb) = *guard
+        {
+            self.last_consumed_seq = seq;
+            return Some(Arc::clone(fb));
         }
         None
     }

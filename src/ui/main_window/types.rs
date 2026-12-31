@@ -122,6 +122,8 @@ pub struct UiAuditSnapshot {
     pub window_height: f32,
     pub status_badge: String,
     pub is_live: bool,
+    pub is_output_frozen: bool,
+    pub driver_health_label: String,
     pub aspect_key: String,
     pub canvas_w: u32,
     pub canvas_h: u32,
@@ -179,5 +181,6 @@ pub enum CloakAction {
     None,
     Apply(String),
     RestoreDefault,
+    RepairDriver,
     Cancel,
 }

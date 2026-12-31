@@ -155,7 +155,14 @@ impl MyCamApp {
 
     pub fn show_header_row(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let (text, bg, border, fg) = if self.is_live {
+            let (text, bg, border, fg) = if self.is_live && self.is_output_frozen {
+                (
+                    "FROZEN",
+                    Palette::SURFACE_PRIMARY_BTN,
+                    Palette::ACCENT_WHITE,
+                    Palette::ACCENT_WHITE,
+                )
+            } else if self.is_live {
                 (
                     "LIVE",
                     Palette::ACCENT_WHITE,
@@ -187,6 +194,7 @@ impl MyCamApp {
             );
             self.audit.status_badge = text.to_string();
             self.audit.is_live = self.is_live;
+            self.audit.is_output_frozen = self.is_output_frozen;
             self.audit.widgets.insert(
                 "status_badge".into(),
                 WidgetAuditRect::capture(rect, true, text),

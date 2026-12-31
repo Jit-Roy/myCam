@@ -218,7 +218,7 @@ pub fn spawn_video_thread(
                         read_next_video_frame(&reader, w, h, default_stride)
                     {
                         if let Ok(mut lf) = video_shared.latest_frame.lock() {
-                            *lf = Some(fb);
+                            *lf = Some(Arc::new(fb));
                         }
                         video_shared.current_time_ms.store(pts_ms, Ordering::Relaxed);
                         video_shared.frame_seq.fetch_add(1, Ordering::Release);
@@ -305,7 +305,7 @@ pub fn spawn_video_thread(
 
                 if let Some((fb, pts_ms)) = decoded_frame {
                     if let Ok(mut lf) = video_shared.latest_frame.lock() {
-                        *lf = Some(fb);
+                        *lf = Some(Arc::new(fb));
                     }
                     video_shared.current_time_ms.store(pts_ms, Ordering::Relaxed);
                     video_shared.frame_seq.fetch_add(1, Ordering::Release);

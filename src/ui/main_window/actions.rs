@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Rect};
@@ -5,7 +6,7 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Rect};
 use crate::core::app_cache::{AppCacheManager, AppState, SettingsStateData, WindowStateData};
 use crate::core::media_item::{ItemType, MediaItem, SPEED_PRESETS};
 use crate::core::media_source::MediaSource;
-use crate::core::virtualcam_ipc::MyCamWriter;
+use crate::core::virtualcam_ipc::{MyCamWriter, PumpLayer, PumpLayerSource, VcamSceneSnapshot};
 use crate::ui::browser_dialog::DEFAULT_CSS;
 use crate::ui::media_dialog::find_existing_start_dir;
 
@@ -13,6 +14,69 @@ use super::MyCamApp;
 use super::types::ASPECT_PRESETS;
 
 impl MyCamApp {
+    /// Builds an immutable scene snapshot for the background `VcamPump` thread.
+    pub fn build_vcam_snapshot(&self) -> VcamSceneSnapshot {
+        let mut layers = Vec::new();
+        if let Some(sc) = self.scene_manager.active_scene() {
+            for item in &sc.items {
+                let source = match item.item_type {
+                    ItemType::Video => {
+                        if let Some(ref handles) = item.active_handles {
+                            PumpLayerSource::Video {
+                                fallback: item.current_frame.clone(),
+                                shared: Arc::clone(&handles.video_shared),
+                            }
+                        } else {
+                            PumpLayerSource::Static(item.current_frame.clone())
+                        }
+                    }
+                    ItemType::Browser => {
+                        if let Some(ref dlg) = item.browser_dialog {
+                            let (latest, seq) = dlg.clone_frame_source();
+                            PumpLayerSource::Browser {
+                                fallback: item.current_frame.clone(),
+                                latest,
+                                seq,
+                            }
+                        } else {
+                            PumpLayerSource::Static(item.current_frame.clone())
+                        }
+                    }
+                    ItemType::Photo => PumpLayerSource::Static(item.current_frame.clone()),
+                };
+                layers.push(PumpLayer {
+                    id: item.id,
+                    visible: item.visible,
+                    pos_x: item.pos_x,
+                    pos_y: item.pos_y,
+                    width: item.width,
+                    height: item.height,
+                    rotation: item.rotation,
+                    flip_h: item.flip_h,
+                    flip_v: item.flip_v,
+                    source,
+                });
+            }
+        }
+        VcamSceneSnapshot {
+            canvas_w: self.canvas_w,
+            canvas_h: self.canvas_h,
+            fps: self.fps,
+            is_live: self.is_live,
+            is_frozen: self.is_output_frozen,
+            revision: self.vcam_revision,
+            layers,
+        }
+    }
+
+    pub fn push_pump_snapshot(&mut self, bump_rev: bool) {
+        if bump_rev {
+            self.vcam_revision = self.vcam_revision.wrapping_add(1);
+        }
+        let snap = self.build_vcam_snapshot();
+        self.vcam_pump.update_snapshot(snap);
+    }
+
     pub fn apply_output_resolution(&mut self) {
         let (w, h) = ASPECT_PRESETS[self.aspect_index].resolutions[self.res_index];
         self.canvas_w = w;
@@ -25,10 +89,8 @@ impl MyCamApp {
             scene.dirty = true;
         }
         if self.config.enable_vcam_ipc {
-            if let Some(ref writer) = self.vcam_writer {
-                writer.stop();
-            }
-            let new_writer = MyCamWriter::new(w, h, self.fps);
+            let old_writer = self.vcam_writer.take();
+            let new_writer = Arc::new(MyCamWriter::new(w, h, self.fps));
             if new_writer.start() {
                 if !self.is_live {
                     new_writer.write_standby_frame();
@@ -37,12 +99,20 @@ impl MyCamApp {
                     new_writer.write_frame(&bgr, w, h);
                 }
             }
+            self.vcam_pump.set_writer(Some(Arc::clone(&new_writer)));
             self.vcam_writer = Some(new_writer);
+            if let Some(old) = old_writer {
+                old.stop();
+            }
         }
+        self.push_pump_snapshot(true);
     }
 
     pub fn toggle_virtual_camera(&mut self) {
         self.is_live = !self.is_live;
+        if !self.is_live {
+            self.is_output_frozen = false;
+        }
         let live = self.is_live;
         if let Some(sc) = self.scene_manager.active_scene_mut() {
             for item in &mut sc.items {
@@ -54,8 +124,9 @@ impl MyCamApp {
         if self.config.enable_vcam_ipc {
             if self.is_live {
                 if self.vcam_writer.is_none() {
-                    let w = MyCamWriter::new(self.canvas_w, self.canvas_h, self.fps);
+                    let w = Arc::new(MyCamWriter::new(self.canvas_w, self.canvas_h, self.fps));
                     let _ = w.start();
+                    self.vcam_pump.set_writer(Some(Arc::clone(&w)));
                     self.vcam_writer = Some(w);
                 }
                 if let Some(sc) = self.scene_manager.active_scene_mut() {
@@ -68,6 +139,26 @@ impl MyCamApp {
                 writer.write_standby_frame();
             }
         }
+        self.push_pump_snapshot(true);
+    }
+
+    pub fn toggle_output_freeze(&mut self) {
+        if !self.is_live {
+            self.is_output_frozen = false;
+        } else {
+            self.is_output_frozen = !self.is_output_frozen;
+        }
+        self.push_pump_snapshot(true);
+    }
+
+    pub fn toggle_item_lock(&mut self, item_id: u64) {
+        if let Some(sc) = self.scene_manager.active_scene_mut()
+            && let Some(item) = sc.find_item_mut(item_id)
+        {
+            item.locked = !item.locked;
+            sc.dirty = true;
+        }
+        self.sync_transform_from_selection();
     }
 
     pub fn toggle_play_pause(&mut self) {
@@ -131,7 +222,10 @@ impl MyCamApp {
 
     pub fn fit_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             let aspect = if item.native_height > 0 {
                 item.native_width as f64 / item.native_height as f64
             } else if item.height > 1.0 {
@@ -148,75 +242,110 @@ impl MyCamApp {
             item.height = nh.max(20.0);
             item.pos_x = (cw - item.width) * 0.5;
             item.pos_y = (ch - item.height) * 0.5;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
-            sc.dirty = true;
+        if modified {
+            if let Some(sc) = self.scene_manager.active_scene_mut() {
+                sc.dirty = true;
+            }
+            self.sync_transform_from_selection();
         }
-        self.sync_transform_from_selection();
     }
 
     pub fn stretch_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.pos_x = 0.0;
             item.pos_y = 0.0;
             item.width = cw;
             item.height = ch;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
-            sc.dirty = true;
+        if modified {
+            if let Some(sc) = self.scene_manager.active_scene_mut() {
+                sc.dirty = true;
+            }
+            self.sync_transform_from_selection();
         }
-        self.sync_transform_from_selection();
     }
 
     pub fn center_selected(&mut self) {
         let (cw, ch) = (self.canvas_w as f64, self.canvas_h as f64);
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.pos_x = (cw - item.width) * 0.5;
             item.pos_y = (ch - item.height) * 0.5;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
-            sc.dirty = true;
+        if modified {
+            if let Some(sc) = self.scene_manager.active_scene_mut() {
+                sc.dirty = true;
+            }
+            self.sync_transform_from_selection();
         }
-        self.sync_transform_from_selection();
     }
 
     pub fn center_h_selected(&mut self) {
         let cw = self.canvas_w as f64;
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.pos_x = (cw - item.width) * 0.5;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
-            sc.dirty = true;
+        if modified {
+            if let Some(sc) = self.scene_manager.active_scene_mut() {
+                sc.dirty = true;
+            }
+            self.sync_transform_from_selection();
         }
-        self.sync_transform_from_selection();
     }
 
     pub fn center_v_selected(&mut self) {
         let ch = self.canvas_h as f64;
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.pos_y = (ch - item.height) * 0.5;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
-            sc.dirty = true;
+        if modified {
+            if let Some(sc) = self.scene_manager.active_scene_mut() {
+                sc.dirty = true;
+            }
+            self.sync_transform_from_selection();
         }
-        self.sync_transform_from_selection();
     }
 
     pub fn flip_h_selected(&mut self) {
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.flip_h = !item.flip_h;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
+        if modified && let Some(sc) = self.scene_manager.active_scene_mut() {
             sc.dirty = true;
         }
     }
 
     pub fn flip_v_selected(&mut self) {
-        if let Some(item) = self.target_transform_item_mut() {
+        let mut modified = false;
+        if let Some(item) = self.target_transform_item_mut()
+            && !item.locked
+        {
             item.flip_v = !item.flip_v;
+            modified = true;
         }
-        if let Some(sc) = self.scene_manager.active_scene_mut() {
+        if modified && let Some(sc) = self.scene_manager.active_scene_mut() {
             sc.dirty = true;
         }
     }
@@ -231,6 +360,7 @@ impl MyCamApp {
             .active_scene()
             .and_then(|s| s.items.last().map(|i| i.id));
         self.sync_transform_from_selection();
+        self.push_pump_snapshot(true);
     }
 
     pub fn remove_current_scene(&mut self) {
@@ -245,6 +375,7 @@ impl MyCamApp {
             .active_scene()
             .and_then(|s| s.items.last().map(|i| i.id));
         self.sync_transform_from_selection();
+        self.push_pump_snapshot(true);
     }
 
     pub fn switch_scene(&mut self, name: &str) {
@@ -254,6 +385,7 @@ impl MyCamApp {
                 .active_scene()
                 .and_then(|s| s.items.last().map(|i| i.id));
             self.sync_transform_from_selection();
+            self.push_pump_snapshot(true);
         }
     }
 
@@ -550,6 +682,13 @@ impl MyCamApp {
             self.cached_hw_cams = cams;
             self.hw_cam_rx = None;
         }
+
+        if let Some(ref rx) = self.driver_health_rx
+            && let Ok(rep) = rx.try_recv()
+        {
+            self.driver_health = rep;
+            self.driver_health_rx = None;
+        }
     }
 
     pub fn step_media_and_vcam(&mut self) {
@@ -559,14 +698,12 @@ impl MyCamApp {
         }
         self.last_frame_push = Instant::now();
 
+        let mut push_scene_update = false;
         if let Some(sc) = self.scene_manager.active_scene_mut() {
-            let (_video_changed, _status_changed) = sc.update_all_videos();
-            if self.is_live
-                && self.config.enable_vcam_ipc
-                && let Some(ref writer) = self.vcam_writer
-            {
-                let bgr = sc.composite(self.canvas_w, self.canvas_h).to_vec();
-                writer.write_frame(&bgr, self.canvas_w, self.canvas_h);
+            let (_video_changed, status_changed) = sc.update_all_videos();
+            if sc.dirty || status_changed {
+                sc.dirty = false;
+                push_scene_update = true;
             }
         }
 
@@ -576,9 +713,20 @@ impl MyCamApp {
                 for item in &mut sc.items {
                     if matches!(item.item_type, ItemType::Photo | ItemType::Video) {
                         let _ = item.check_file_exists();
+                        if item.take_status_dirty() {
+                            sc.dirty = true;
+                        }
                     }
                 }
+                if sc.dirty {
+                    sc.dirty = false;
+                    push_scene_update = true;
+                }
             }
+        }
+
+        if push_scene_update {
+            self.push_pump_snapshot(true);
         }
 
         if self.config.enable_persistence

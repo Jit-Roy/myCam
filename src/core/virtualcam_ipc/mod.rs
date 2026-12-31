@@ -3,6 +3,9 @@
 pub mod colorspace;
 pub mod placeholder;
 pub mod process_lock;
+pub mod pump;
+
+pub use pump::{PumpLayer, PumpLayerSource, VcamPump, VcamSceneSnapshot};
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -42,6 +45,8 @@ struct WriterInner {
     is_active: bool,
     placeholder_nv12: Option<Vec<u8>>,
     standby_dirty_slots: u32,
+    has_live_frame: bool,
+    cached_live_slots_mask: u8,
     nv12_buf: Vec<u8>,
 }
 
@@ -96,6 +101,8 @@ impl MyCamWriter {
                 is_active: false,
                 placeholder_nv12: None,
                 standby_dirty_slots: 0,
+                has_live_frame: false,
+                cached_live_slots_mask: 0,
                 nv12_buf: vec![0u8; frame_size as usize],
             }),
         }
@@ -103,6 +110,14 @@ impl MyCamWriter {
 
     pub fn is_active(&self) -> bool {
         self.inner.lock().map(|g| g.is_active).unwrap_or(false)
+    }
+
+    pub fn write_counter(&self) -> u32 {
+        self.inner.lock().map(|g| g.write_counter).unwrap_or(0)
+    }
+
+    pub fn has_live_frame(&self) -> bool {
+        self.inner.lock().map(|g| g.has_live_frame).unwrap_or(false)
     }
 
     pub fn start(&self) -> bool {
@@ -268,6 +283,8 @@ impl MyCamWriter {
             return;
         }
 
+        inner.has_live_frame = false;
+        inner.cached_live_slots_mask = 0;
         inner.write_counter = inner.write_counter.wrapping_add(1);
         let wc = inner.write_counter;
         let buf_idx = (wc % 3) as usize;
@@ -315,6 +332,8 @@ impl MyCamWriter {
         let wc = inner.write_counter;
         let buf_idx = (wc % 3) as usize;
         let off = self.buf_offsets[buf_idx] as usize;
+        inner.has_live_frame = true;
+        inner.cached_live_slots_mask = 1 << (buf_idx as u8);
 
         unsafe {
             let base_ptr = inner.p_buf as *mut u8;
@@ -331,6 +350,49 @@ impl MyCamWriter {
                 std::ptr::write_volatile(hdr.add(2), 2);
             }
         }
+    }
+
+    /// Re-publishes the last encoded NV12 frame with a fresh timestamp and ring counter.
+    /// Copies `nv12_buf` only into ring slots that have not yet received it, eliminating
+    /// compositor and NV12 conversion overhead on static or frozen scenes.
+    pub fn repeat_last_frame(&self) -> bool {
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        if !inner.is_active || inner.p_buf == 0 || !inner.has_live_frame {
+            return false;
+        }
+
+        inner.standby_dirty_slots = 3;
+        inner.write_counter = inner.write_counter.wrapping_add(1);
+        let wc = inner.write_counter;
+        let buf_idx = (wc % 3) as usize;
+        let off = self.buf_offsets[buf_idx] as usize;
+        let slot_bit = 1u8 << (buf_idx as u8);
+
+        unsafe {
+            let base_ptr = inner.p_buf as *mut u8;
+            let ts_ptr = base_ptr.add(off) as *mut u64;
+            std::ptr::write_unaligned(ts_ptr, epoch_100ns());
+
+            if (inner.cached_live_slots_mask & slot_bit) == 0 {
+                let dst = base_ptr.add(off + 0x20);
+                std::ptr::copy_nonoverlapping(
+                    inner.nv12_buf.as_ptr(),
+                    dst,
+                    self.frame_size as usize,
+                );
+                inner.cached_live_slots_mask |= slot_bit;
+            }
+
+            let hdr = base_ptr as *mut u32;
+            std::ptr::write_volatile(hdr, wc);
+            std::ptr::write_volatile(hdr.add(1), wc);
+            if std::ptr::read_volatile(hdr.add(2)) != 2 {
+                std::ptr::write_volatile(hdr.add(2), 2);
+            }
+        }
+        true
     }
 
     pub fn stop(&self) {

@@ -11,7 +11,7 @@ pub mod transform_placing;
 pub mod types;
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -20,11 +20,11 @@ use eframe::egui::{
 };
 
 use crate::core::app_cache::AppCacheManager;
-use crate::core::camera_cloak::CameraCloak;
+use crate::core::camera_cloak::{CameraCloak, DriverHealthReport};
 use crate::core::media_item::{ItemType, MediaItem, SPEED_PRESETS};
 use crate::core::media_source::{AudioDeviceInfo, MediaSource};
 use crate::core::scene_model::SceneManager;
-use crate::core::virtualcam_ipc::MyCamWriter;
+use crate::core::virtualcam_ipc::{MyCamWriter, VcamPump, VcamSceneSnapshot};
 use crate::ui::browser_dialog::{BrowserPropertiesAction, BrowserPropertiesDialog};
 use crate::ui::icon_provider::IconProvider;
 use crate::ui::media_dialog::{MediaPropertiesAction, MediaPropertiesDialog};
@@ -49,19 +49,24 @@ pub struct MyCamApp {
     pub aspect_index: usize,
     pub res_index: usize,
     pub is_live: bool,
+    pub is_output_frozen: bool,
     pub is_all_playing: bool,
     pub repeat_loop: bool,
     pub speed_index: usize,
     pub camera_identity: String,
+    pub driver_health: DriverHealthReport,
 
     pub audio_devices: Vec<AudioDeviceInfo>,
     pub selected_audio_idx: usize,
     pub(crate) audio_rx: Option<mpsc::Receiver<Vec<AudioDeviceInfo>>>,
     pub(crate) hw_cam_rx: Option<mpsc::Receiver<Vec<String>>>,
+    pub(crate) driver_health_rx: Option<mpsc::Receiver<DriverHealthReport>>,
     pub(crate) cached_hw_cams: Vec<String>,
     pub(crate) disabled_cams: Vec<String>,
 
-    pub vcam_writer: Option<MyCamWriter>,
+    pub vcam_writer: Option<Arc<MyCamWriter>>,
+    pub vcam_pump: VcamPump,
+    pub(crate) vcam_revision: u64,
     pub media_dialog: MediaPropertiesDialog,
     pub browser_dialog: BrowserPropertiesDialog,
     pub cloak_dialog: CameraCloakDialogState,
@@ -184,7 +189,7 @@ impl MyCamApp {
         }
 
         let vcam_writer = if config.enable_vcam_ipc {
-            let w = MyCamWriter::new(canvas_w, canvas_h, fps);
+            let w = Arc::new(MyCamWriter::new(canvas_w, canvas_h, fps));
             if w.start() {
                 w.write_standby_frame();
             }
@@ -192,6 +197,18 @@ impl MyCamApp {
         } else {
             None
         };
+        let vcam_pump = VcamPump::start(
+            vcam_writer.clone(),
+            VcamSceneSnapshot {
+                canvas_w,
+                canvas_h,
+                fps,
+                is_live: false,
+                is_frozen: false,
+                revision: 1,
+                layers: Vec::new(),
+            },
+        );
 
         let (audio_tx, audio_rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -199,12 +216,14 @@ impl MyCamApp {
         });
 
         let (hw_tx, hw_rx) = mpsc::channel();
+        let (health_tx, health_rx) = mpsc::channel();
         let do_reg = config.enable_registry_writes;
         std::thread::spawn(move || {
             if do_reg {
                 CameraCloak::ensure_stealth_applied();
                 CameraCloak::sanitize_placeholder_image();
             }
+            let _ = health_tx.send(CameraCloak::check_driver_health());
             let _ = hw_tx.send(CameraCloak::detect_hardware_cameras(false));
         });
 
@@ -235,17 +254,22 @@ impl MyCamApp {
             aspect_index,
             res_index,
             is_live: false,
+            is_output_frozen: false,
             is_all_playing,
             repeat_loop,
             speed_index: 3,
             camera_identity,
+            driver_health: DriverHealthReport::default(),
             audio_devices: placeholder_devs,
             selected_audio_idx: 0,
             audio_rx: Some(audio_rx),
             hw_cam_rx: Some(hw_rx),
+            driver_health_rx: Some(health_rx),
             cached_hw_cams: Vec::new(),
             disabled_cams: Vec::new(),
             vcam_writer,
+            vcam_pump,
+            vcam_revision: 1,
             media_dialog: MediaPropertiesDialog::default(),
             browser_dialog: BrowserPropertiesDialog::default(),
             cloak_dialog: CameraCloakDialogState::default(),
@@ -268,6 +292,7 @@ impl MyCamApp {
             app.add_media_file_path(&p);
         }
         app.sync_transform_from_selection();
+        app.push_pump_snapshot(true);
         app
     }
 
@@ -397,15 +422,17 @@ impl MyCamApp {
                         let upper_h = (usable - dock_h).max(160.0);
 
                         let dt_secs = ctx.input(|i| i.stable_dt.clamp(0.001, 0.1));
-                        let mut scene_items_meta: HashMap<u64, (ItemType, bool, bool)> =
+                        let mut scene_items_meta: HashMap<u64, (ItemType, bool, bool, bool)> =
                             HashMap::new();
                         if let Some(sc) = self.scene_manager.active_scene_mut() {
                             for item in &mut sc.items {
                                 if matches!(item.item_type, ItemType::Video | ItemType::Browser) {
                                     item.update_audio_meter(dt_secs);
                                 }
-                                scene_items_meta
-                                    .insert(item.id, (item.item_type, item.is_missing, item.is_muted));
+                                scene_items_meta.insert(
+                                    item.id,
+                                    (item.item_type, item.is_missing, item.is_muted, item.locked),
+                                );
                             }
                         }
 
@@ -466,6 +493,9 @@ impl MyCamApp {
                                         }
                                         if cout.selection_changed || cout.scene_modified {
                                             self.sync_transform_from_selection();
+                                        }
+                                        if cout.scene_modified {
+                                            self.push_pump_snapshot(true);
                                         }
                                         if let Some(relink_id) = cout.relink_requested {
                                             canvas_action =
@@ -585,13 +615,13 @@ impl MyCamApp {
         ctx: &egui::Context,
         icons: &mut crate::ui::icon_provider::IconProvider,
         target_id: Option<u64>,
-        meta: &HashMap<u64, (ItemType, bool, bool)>,
+        meta: &HashMap<u64, (ItemType, bool, bool, bool)>,
         canvas_action: &mut Option<(String, Option<u64>)>,
     ) {
         theme::configure_context_menu(ui);
 
         if let Some(tid) = target_id
-            && let Some(&(itype, is_miss, is_muted)) = meta.get(&tid)
+            && let Some(&(itype, is_miss, is_muted, is_locked)) = meta.get(&tid)
         {
             if itype == ItemType::Browser {
                 if theme::context_menu_item(ui, icons.sized(ctx, "interact", 14), "Interact", None).clicked() {
@@ -627,6 +657,14 @@ impl MyCamApp {
                     *canvas_action = Some(("mute".into(), Some(tid)));
                     ui.close();
                 }
+            }
+            let lock_lbl = if is_locked { "Unlock Layer" } else { "Lock Layer" };
+            let lock_ico = if is_locked { "unlock" } else { "lock" };
+            if theme::context_menu_item(ui, icons.sized(ctx, lock_ico, 14), lock_lbl, None)
+                .clicked()
+            {
+                *canvas_action = Some(("lock".into(), Some(tid)));
+                ui.close();
             }
             theme::context_menu_separator(ui);
         }
@@ -673,6 +711,7 @@ impl MyCamApp {
                     sc.dirty = true;
                 }
             }
+            ("lock", Some(id)) => self.toggle_item_lock(id),
             ("relink", Some(id)) => self.relink_item_via_picker(id),
             ("flip_h", _) => self.flip_h_selected(),
             ("flip_v", _) => self.flip_v_selected(),
@@ -721,6 +760,7 @@ impl MyCamApp {
                     if self.config.enable_registry_writes {
                         let _ = CameraCloak::set_name(&name, true);
                         self.camera_identity = CameraCloak::get_current_name();
+                        self.driver_health = CameraCloak::check_driver_health();
                     } else {
                         self.camera_identity = name;
                     }
@@ -730,8 +770,18 @@ impl MyCamApp {
                 if self.config.enable_registry_writes {
                     let _ = CameraCloak::restore_default();
                     self.camera_identity = CameraCloak::get_current_name();
+                    self.driver_health = CameraCloak::check_driver_health();
                 } else {
                     self.camera_identity = "OBS Virtual Camera".to_string();
+                }
+            }
+            CloakAction::RepairDriver => {
+                if self.config.enable_registry_writes {
+                    let cur = self.camera_identity.clone();
+                    self.driver_health = CameraCloak::repair_driver(&cur);
+                    self.camera_identity = self.driver_health.active_name.clone();
+                } else {
+                    self.driver_health = CameraCloak::check_driver_health();
                 }
             }
             CloakAction::Cancel | CloakAction::None => {}
@@ -746,6 +796,7 @@ impl eframe::App for MyCamApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_app_state(None);
+        self.vcam_pump.shutdown();
         self.scene_manager.clear();
         if let Some(ref writer) = self.vcam_writer {
             writer.stop();

@@ -7,6 +7,7 @@ pub mod types;
 pub mod wasapi_audio;
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -53,7 +54,7 @@ pub struct MediaItem {
     pub preserve_transform_on_load: bool,
     pub pending_time_ms: i64,
 
-    pub current_frame: Option<FrameBuffer>,
+    pub current_frame: Option<Arc<FrameBuffer>>,
 
     pub video_fps: f64,
     pub total_frames: i64,
@@ -219,11 +220,11 @@ impl MediaItem {
 
         let seq = handles.video_shared.frame_seq.load(Ordering::Acquire);
         if seq > handles.last_consumed_seq
-            && let Ok(mut lf) = handles.video_shared.latest_frame.lock()
-            && let Some(fb) = lf.take()
+            && let Ok(lf) = handles.video_shared.latest_frame.lock()
+            && let Some(ref fb) = *lf
         {
             handles.last_consumed_seq = seq;
-            self.current_frame = Some(fb);
+            self.current_frame = Some(Arc::clone(fb));
             self.frame_dirty = true;
             return true;
         }

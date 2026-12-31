@@ -31,6 +31,8 @@ impl MyCamApp {
 
     pub fn show_transform_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, h: f32) {
         let has_sel = self.selected_item().is_some();
+        let sel_locked = self.selected_item().is_some_and(|i| i.locked);
+        let editable = has_sel && !sel_locked;
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
             theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
                 ui.set_width((w - 22.0).max(120.0));
@@ -72,7 +74,7 @@ impl MyCamApp {
                                         );
                                     },
                                 );
-                                let r = if has_sel {
+                                let r = if editable {
                                     let mut dv = egui::DragValue::new(val)
                                         .range(range)
                                         .speed(speed)
@@ -95,7 +97,11 @@ impl MyCamApp {
                                     ui.painter().rect(
                                         box_rect,
                                         CornerRadius::same(4),
-                                        Palette::SURFACE_BG,
+                                        if sel_locked {
+                                            Palette::SURFACE_DISABLED
+                                        } else {
+                                            Palette::SURFACE_BG
+                                        },
                                         Stroke::new(1.0, Palette::INPUT_BORDER),
                                         egui::StrokeKind::Inside,
                                     );
@@ -105,7 +111,11 @@ impl MyCamApp {
                                         egui::Align2::CENTER_CENTER,
                                         txt,
                                         FontId::new(12.5, FontFamily::Proportional),
-                                        Palette::TEXT_WHITE,
+                                        if sel_locked {
+                                            Palette::TEXT_MUTED
+                                        } else {
+                                            Palette::TEXT_WHITE
+                                        },
                                     );
                                     resp
                                 };
@@ -113,7 +123,7 @@ impl MyCamApp {
                                     key.to_string(),
                                     WidgetAuditRect::capture(
                                         r.rect,
-                                        has_sel,
+                                        editable,
                                         format!("{label} {:.2}{suffix}", *val),
                                     ),
                                 );
@@ -127,7 +137,7 @@ impl MyCamApp {
                         row_spin("spin_rot", "Rotation:", &mut self.tf_rot, 0.0..=360.0, 5.0, "°");
                     });
 
-                if changed {
+                if changed && !sel_locked {
                     let (x, y, ww, hh, rot) =
                         (self.tf_x, self.tf_y, self.tf_w, self.tf_h, self.tf_rot);
                     if let Some(item) = self.selected_item_mut() {
@@ -183,6 +193,8 @@ impl MyCamApp {
                     .show(ui, |ui| {
                         let bw = ui.available_width();
                         let btn_h = theme::CONTROL_HEIGHT;
+                        let sel_locked = self.selected_item().is_some_and(|i| i.locked);
+                        let placing_enabled = !sel_locked;
                         for (key, icon_name, label) in buttons {
                             let ico = self.icons.sized(ctx, icon_name, 13);
                             let r = theme::icon_text_button(
@@ -191,15 +203,15 @@ impl MyCamApp {
                                 ico,
                                 label,
                                 false,
-                                true,
+                                placing_enabled,
                                 false,
                             );
-                            if r.clicked() {
+                            if r.clicked() && placing_enabled {
                                 clicked_action = Some(key);
                             }
                             self.audit.widgets.insert(
                                 key.into(),
-                                WidgetAuditRect::capture(r.rect, true, label),
+                                WidgetAuditRect::capture(r.rect, placing_enabled, label),
                             );
                         }
                     });

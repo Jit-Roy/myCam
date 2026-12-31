@@ -34,6 +34,9 @@ impl MyCamApp {
                         } else if !item.visible {
                             label.push_str(" (Hidden)");
                         }
+                        if item.locked {
+                            label.push_str(" (Locked)");
+                        }
                         let icon_name = if item.is_missing {
                             "alert"
                         } else {
@@ -50,6 +53,7 @@ impl MyCamApp {
                             item.item_type,
                             item.is_missing,
                             item.visible,
+                            item.locked,
                         ));
                     }
                 }
@@ -66,11 +70,14 @@ impl MyCamApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         let sel_id = self.video_canvas.selected_item_id;
-                        for (id, label, icon_name, itype, is_missing, visible) in &display_rows {
+                        for (id, label, icon_name, itype, is_missing, visible, locked) in
+                            &display_rows
+                        {
                             let is_sel = sel_id == Some(*id);
                             let row_w = ui.available_width();
                             let font = FontId::new(12.5, egui::FontFamily::Proportional);
-                            let max_text_w = (row_w - 34.0).max(40.0);
+                            let right_pad = if *locked { 52.0 } else { 34.0 };
+                            let max_text_w = (row_w - right_pad).max(40.0);
                             let mut shown = label.clone();
                             let full_w = ui
                                 .painter()
@@ -139,6 +146,20 @@ impl MyCamApp {
                                 FontId::new(12.5, egui::FontFamily::Proportional),
                                 text_col,
                             );
+                            if *locked
+                                && let Some(lock_tex) = self.icons.get(ctx, "lock", 12)
+                            {
+                                let lrect = Rect::from_min_size(
+                                    pos2(row_rect.max.x - 18.0, row_rect.center().y - 6.0),
+                                    vec2(12.0, 12.0),
+                                );
+                                ui.painter().image(
+                                    lock_tex,
+                                    lrect,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Palette::TEXT_MUTED,
+                                );
+                            }
 
                             if row_resp.clicked() {
                                 action_to_run = Some(("select".to_string(), *id));
@@ -241,6 +262,19 @@ impl MyCamApp {
                                     action_to_run = Some(("vis".to_string(), *id));
                                     ui.close();
                                 }
+                                let lock_lbl = if *locked { "Unlock" } else { "Lock" };
+                                let lock_icon = if *locked { "unlock" } else { "lock" };
+                                if theme::context_menu_item(
+                                    ui,
+                                    self.icons.sized(ctx, lock_icon, 14),
+                                    lock_lbl,
+                                    None,
+                                )
+                                .clicked()
+                                {
+                                    action_to_run = Some(("lock".to_string(), *id));
+                                    ui.close();
+                                }
                                 if matches!(*itype, ItemType::Video | ItemType::Browser) {
                                     let is_muted = self
                                         .scene_manager
@@ -300,13 +334,14 @@ impl MyCamApp {
 
                 let has_sel = self.video_canvas.selected_item_id.is_some();
                 let sel_visible = self.selected_item().map(|i| i.visible).unwrap_or(true);
+                let sel_locked = self.selected_item().is_some_and(|i| i.locked);
 
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let avail = ui.available_width();
-                    let icon_btn_w = if avail < 248.0 { 22.0f32 } else { 28.0f32 };
-                    let fixed_w = icon_btn_w * 4.0 + 4.0 * 5.0;
-                    let flex_w = ((avail - fixed_w) * 0.5).max(36.0);
+                    let icon_btn_w = if avail < 268.0 { 22.0f32 } else { 26.0f32 };
+                    let fixed_w = icon_btn_w * 5.0 + 4.0 * 6.0;
+                    let flex_w = ((avail - fixed_w) * 0.5).max(34.0);
                     let media_lbl = if flex_w < 84.0 { "Media" } else { "Add Media" };
                     let url_lbl = if flex_w < 84.0 { "URL" } else { "Add URL" };
 
@@ -393,6 +428,22 @@ impl MyCamApp {
                         action_to_run = Some(("vis".to_string(), sid));
                     }
 
+                    let lock_name = if sel_locked { "lock" } else { "unlock" };
+                    let lock_r = theme::icon_text_button(
+                        ui,
+                        vec2(icon_btn_w, theme::CONTROL_HEIGHT),
+                        self.icons.sized(ctx, lock_name, 13),
+                        "",
+                        sel_locked && has_sel,
+                        has_sel,
+                        false,
+                    );
+                    if lock_r.clicked()
+                        && let Some(sid) = self.video_canvas.selected_item_id
+                    {
+                        action_to_run = Some(("lock".to_string(), sid));
+                    }
+
                     self.audit.widgets.insert(
                         "add_media_btn".into(),
                         WidgetAuditRect::capture(add_media_r.rect, true, "Add Media"),
@@ -416,6 +467,14 @@ impl MyCamApp {
                     self.audit.widgets.insert(
                         "vis_toggle_btn".into(),
                         WidgetAuditRect::capture(vis_r.rect, has_sel, "Toggle Visibility"),
+                    );
+                    self.audit.widgets.insert(
+                        "lock_toggle_btn".into(),
+                        WidgetAuditRect::capture(
+                            lock_r.rect,
+                            has_sel,
+                            if sel_locked { "Unlock Layer" } else { "Lock Layer" },
+                        ),
                     );
                 });
             });
@@ -450,6 +509,7 @@ impl MyCamApp {
                     }
                 }
                 "vis" => self.toggle_item_visibility(id),
+                "lock" => self.toggle_item_lock(id),
                 "mute" => {
                     if let Some(sc) = self.scene_manager.active_scene_mut()
                         && let Some(item) = sc.find_item_mut(id)
