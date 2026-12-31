@@ -1,11 +1,14 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, IAudioClient, IAudioRenderClient,
+    IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator,
     MMDeviceEnumerator, WAVEFORMATEX, eConsole, eRender,
 };
 use windows::Win32::Media::MediaFoundation::{
@@ -16,7 +19,10 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
-use windows::core::{GUID, PCWSTR};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::core::{GUID, Interface, PCWSTR};
 
 use super::mf_decoder::ensure_mf_started;
 use super::types::{MAX_SPEED, MIN_SPEED, SharedAudioState, int64_to_propvariant, to_wide_null};
@@ -169,6 +175,8 @@ pub fn spawn_audio_thread(
                 };
 
                 if !playing {
+                    shared.peak_l_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                    shared.peak_r_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
                     if client_started {
                         let _ = client.Stop();
                         client_started = false;
@@ -285,6 +293,8 @@ pub fn spawn_audio_thread(
                         (to_write as usize) * (out_ch as usize),
                     );
                     let mut frames_written = 0u32;
+                    let mut chunk_peak_l = 0.0f32;
+                    let mut chunk_peak_r = 0.0f32;
 
                     for f in 0..(to_write as usize) {
                         let i0 = resample_frac.floor() as usize;
@@ -304,6 +314,8 @@ pub fn spawn_audio_thread(
                         let (l1, r1) = pcm_queue[i0 + 1];
                         let l = (l0 + (l1 - l0) * frac) * vol;
                         let r = (r0 + (r1 - r0) * frac) * vol;
+                        chunk_peak_l = chunk_peak_l.max(l.abs().min(1.0));
+                        chunk_peak_r = chunk_peak_r.max(r.abs().min(1.0));
 
                         let sl = (l.clamp(-1.0, 1.0) * 32767.0) as i16;
                         let sr = (r.clamp(-1.0, 1.0) * 32767.0) as i16;
@@ -328,6 +340,8 @@ pub fn spawn_audio_thread(
 
                     if frames_written > 0 {
                         let _ = render_client.ReleaseBuffer(frames_written, 0);
+                        shared.peak_l_bits.store(chunk_peak_l.to_bits(), Ordering::Relaxed);
+                        shared.peak_r_bits.store(chunk_peak_r.to_bits(), Ordering::Relaxed);
                         shared.audio_pos_ms.store(queue_base_ms, Ordering::Relaxed);
                         shared.audio_clock_active.store(true, Ordering::Relaxed);
                     } else {
@@ -337,6 +351,8 @@ pub fn spawn_audio_thread(
                 }
             }
 
+            shared.peak_l_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+            shared.peak_r_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
             if let Some((ref c, _, _, _)) = client_opt
                 && client_started
             {
@@ -344,4 +360,122 @@ pub fn spawn_audio_thread(
             }
         })
         .expect("Failed to spawn audio thread")
+}
+
+/// Collects `root_pid` and all descendant PIDs (e.g. Chromium WebView2 audio subprocesses).
+fn collect_descendant_pids(root_pid: u32) -> HashSet<u32> {
+    let mut tree = HashSet::new();
+    tree.insert(root_pid);
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return tree;
+        };
+        let mut pairs = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = windows::Win32::Foundation::CloseHandle(snap);
+
+        let mut added = true;
+        while added {
+            added = false;
+            for &(pid, ppid) in &pairs {
+                if tree.contains(&ppid) && tree.insert(pid) {
+                    added = true;
+                }
+            }
+        }
+    }
+    tree
+}
+
+static WEBVIEW_PEAK_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static WEBVIEW_PEAK_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static WEBVIEW_METER_ONCE: std::sync::Once = std::sync::Once::new();
+
+/// Ensures a single background COM MTA thread handles Toolhelp/MMDevice peak polling
+/// so the WebView2 UI thread NEVER blocks inside WM_TIMER / DispatchMessageW.
+pub fn cached_webview_tree_audio_peak(root_pid: u32) -> f32 {
+    WEBVIEW_PEAK_ACTIVE.store(true, Ordering::Relaxed);
+    WEBVIEW_METER_ONCE.call_once(move || {
+        let _ = std::thread::Builder::new()
+            .name("myCamWebViewMeter".into())
+            .spawn(move || unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let mut idle_ticks = 0u32;
+                loop {
+                    if WEBVIEW_PEAK_ACTIVE.swap(false, Ordering::Relaxed) {
+                        idle_ticks = 0;
+                        let peak = query_webview_tree_audio_peak(root_pid);
+                        WEBVIEW_PEAK_BITS.store(peak.to_bits(), Ordering::Relaxed);
+                    } else {
+                        idle_ticks = idle_ticks.saturating_add(1);
+                        if idle_ticks > 6 {
+                            WEBVIEW_PEAK_BITS.store(0, Ordering::Relaxed);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(65));
+                }
+            });
+    });
+    f32::from_bits(WEBVIEW_PEAK_BITS.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+}
+
+/// Queries Windows WASAPI session audio peak [0.0..1.0] across any active session belonging
+/// to `root_pid` or its WebView2 child processes (excluding myCam's own video thread).
+pub fn query_webview_tree_audio_peak(root_pid: u32) -> f32 {
+    let pids = collect_descendant_pids(root_pid);
+    unsafe {
+        let Ok(enumerator): Result<IMMDeviceEnumerator, _> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return 0.0;
+        };
+        let mut max_peak = 0.0f32;
+        let Ok(coll) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return 0.0;
+        };
+        let dev_count = coll.GetCount().unwrap_or(0);
+        for d in 0..dev_count {
+            let Ok(dev) = coll.Item(d) else {
+                continue;
+            };
+            let Ok(mgr): Result<IAudioSessionManager2, _> = dev.Activate(CLSCTX_ALL, None) else {
+                continue;
+            };
+            let Ok(session_enum): Result<IAudioSessionEnumerator, _> = mgr.GetSessionEnumerator() else {
+                continue;
+            };
+            let count = session_enum.GetCount().unwrap_or(0);
+            for i in 0..count {
+                let Ok(ctrl) = session_enum.GetSession(i) else {
+                    continue;
+                };
+                let Ok(ctrl2): Result<IAudioSessionControl2, _> = ctrl.cast() else {
+                    continue;
+                };
+                let Ok(spid) = ctrl2.GetProcessId() else {
+                    continue;
+                };
+                if spid != root_pid
+                    && pids.contains(&spid)
+                    && let Ok(meter) = ctrl.cast::<IAudioMeterInformation>()
+                    && let Ok(peak) = meter.GetPeakValue()
+                {
+                    max_peak = max_peak.max(peak.clamp(0.0, 1.0));
+                }
+            }
+        }
+        max_peak
+    }
 }

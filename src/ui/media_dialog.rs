@@ -245,13 +245,6 @@ impl MediaPropertiesDialog {
                                     is_loop: self.is_loop,
                                 };
                             }
-                            if ui
-                                .add_sized(Vec2::new(88.0, 30.0), theme::dark_button("Cancel"))
-                                .clicked()
-                            {
-                                still_open = false;
-                                action = MediaPropertiesAction::Cancel;
-                            }
                         });
                     });
             });

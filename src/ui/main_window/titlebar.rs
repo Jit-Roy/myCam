@@ -39,7 +39,10 @@ impl MyCamApp {
             vec2(btn_w, btn_h),
         );
 
-        let drag_zone = Rect::from_min_max(bar_rect.min, pos2(min_rect.min.x, bar_rect.max.y));
+        let drag_zone = Rect::from_min_max(
+            pos2(bar_rect.min.x + 6.0, bar_rect.min.y + 6.0),
+            pos2(min_rect.min.x, bar_rect.max.y),
+        );
         if bar_resp.drag_started()
             && let Some(pos) = ctx.input(|i| i.pointer.press_origin())
             && drag_zone.contains(pos)
@@ -71,9 +74,24 @@ impl MyCamApp {
             Palette::TEXT_SECONDARY,
         );
 
-        let min_resp = ui.interact(min_rect, Id::unique("title_min_btn"), Sense::click());
-        let max_resp = ui.interact(max_rect, Id::unique("title_max_btn"), Sense::click());
-        let close_resp = ui.interact(close_rect, Id::unique("title_close_btn"), Sense::click());
+        let edge_pad = 6.0f32;
+        let top_hit = bar_rect.min.y + edge_pad;
+        let right_hit = bar_rect.max.x - edge_pad;
+        let min_resp = ui.interact(
+            Rect::from_min_max(pos2(min_rect.min.x, top_hit), min_rect.max),
+            Id::unique("title_min_btn"),
+            Sense::click(),
+        );
+        let max_resp = ui.interact(
+            Rect::from_min_max(pos2(max_rect.min.x, top_hit), max_rect.max),
+            Id::unique("title_max_btn"),
+            Sense::click(),
+        );
+        let close_resp = ui.interact(
+            Rect::from_min_max(pos2(close_rect.min.x, top_hit), pos2(right_hit, close_rect.max.y)),
+            Id::unique("title_close_btn"),
+            Sense::click(),
+        );
 
         let paint_cap = |rect: Rect, glyph: &str, hovered: bool, is_close: bool| {
             if hovered {

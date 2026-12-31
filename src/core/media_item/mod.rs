@@ -31,6 +31,7 @@ pub struct MediaItem {
     pub browser_h: i32,
     pub custom_css: String,
     pub audio_device: Option<AudioDeviceInfo>,
+    pub pending_audio_device_desc: Option<String>,
     pub canvas_w: u32,
     pub canvas_h: u32,
 
@@ -62,6 +63,12 @@ pub struct MediaItem {
     pub playback_speed: f64,
     pub is_muted: bool,
     pub volume: f32,
+
+    pub(crate) meter_peak_l: f32,
+    pub(crate) meter_peak_r: f32,
+    pub(crate) meter_hold_l: f32,
+    pub(crate) meter_hold_r: f32,
+    pub(crate) meter_hold_at: Instant,
 
     pub(crate) active_handles: Option<ActiveVideoHandles>,
     pub browser_dialog: Option<BrowserInteractDialog>,
@@ -122,6 +129,7 @@ impl MediaItem {
             browser_h,
             custom_css,
             audio_device,
+            pending_audio_device_desc: None,
             canvas_w: canvas_w.max(2),
             canvas_h: canvas_h.max(2),
             pos_x: 0.0,
@@ -153,6 +161,11 @@ impl MediaItem {
             playback_speed: Self::clamp_speed(initial_speed),
             is_muted: false,
             volume: 1.0,
+            meter_peak_l: 0.0,
+            meter_peak_r: 0.0,
+            meter_hold_l: 0.0,
+            meter_hold_r: 0.0,
+            meter_hold_at: Instant::now(),
             active_handles: None,
             browser_dialog: None,
             last_browser_grab: Instant::now() - Duration::from_secs(10),
@@ -382,6 +395,7 @@ impl MediaItem {
         if let Some(ref mut dlg) = self.browser_dialog {
             dlg.set_audio_device(&device.description);
         }
+        self.pending_audio_device_desc = Some(device.description.clone());
         self.audio_device = Some(device);
     }
 
@@ -389,6 +403,9 @@ impl MediaItem {
         self.volume = volume.clamp(0.0, 1.0);
         if let Some(ref handles) = self.active_handles {
             handles.audio_shared.volume_bits.store(self.volume.to_bits(), Ordering::SeqCst);
+        }
+        if let Some(ref mut dlg) = self.browser_dialog {
+            dlg.set_volume(self.volume);
         }
     }
 
@@ -402,9 +419,86 @@ impl MediaItem {
         }
     }
 
+    /// Updates OBS-style ballistic L/R audio levels & peak hold indicators for this frame.
+    pub fn update_audio_meter(&mut self, dt_secs: f32) {
+        let (raw_l, raw_r) = if self.is_muted || !self.visible {
+            (0.0, 0.0)
+        } else {
+            match self.item_type {
+                ItemType::Video => {
+                    if self.is_playing
+                        && !self.is_missing
+                        && let Some(ref handles) = self.active_handles
+                    {
+                        let l = f32::from_bits(handles.audio_shared.peak_l_bits.load(Ordering::Relaxed))
+                            .clamp(0.0, 1.0);
+                        let r = f32::from_bits(handles.audio_shared.peak_r_bits.load(Ordering::Relaxed))
+                            .clamp(0.0, 1.0);
+                        (l, r)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                }
+                ItemType::Browser => {
+                    if let Some(ref dlg) = self.browser_dialog {
+                        let lvl = (dlg.audio_level() * self.volume).clamp(0.0, 1.0);
+                        // Add tiny stereo width shimmer only while active audio is flowing
+                        if lvl > 0.002 {
+                            let phase = self.last_browser_grab.elapsed().subsec_nanos() as f32 * 0.000_000_01;
+                            let jitter = (phase.sin() * 0.035).clamp(-0.04, 0.04);
+                            ((lvl + jitter).clamp(0.0, 1.0), (lvl - jitter).clamp(0.0, 1.0))
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    } else {
+                        (0.0, 0.0)
+                    }
+                }
+                ItemType::Photo => (0.0, 0.0),
+            }
+        };
+
+        let decay = (-dt_secs * 9.5).exp();
+        self.meter_peak_l = if raw_l >= self.meter_peak_l {
+            raw_l
+        } else {
+            raw_l + (self.meter_peak_l - raw_l) * decay
+        };
+        self.meter_peak_r = if raw_r >= self.meter_peak_r {
+            raw_r
+        } else {
+            raw_r + (self.meter_peak_r - raw_r) * decay
+        };
+
+        if self.meter_peak_l >= self.meter_hold_l || self.meter_peak_r >= self.meter_hold_r {
+            self.meter_hold_l = self.meter_hold_l.max(self.meter_peak_l);
+            self.meter_hold_r = self.meter_hold_r.max(self.meter_peak_r);
+            self.meter_hold_at = Instant::now();
+        } else if self.meter_hold_at.elapsed() > Duration::from_millis(1200) {
+            let hold_decay = (-dt_secs * 2.5).exp();
+            self.meter_hold_l *= hold_decay;
+            self.meter_hold_r *= hold_decay;
+        }
+    }
+
+    pub fn current_audio_meter(&self) -> (f32, f32, f32, f32) {
+        (
+            self.meter_peak_l,
+            self.meter_peak_r,
+            self.meter_hold_l,
+            self.meter_hold_r,
+        )
+    }
+
     pub fn open_interact_window(&mut self) {
         if let Some(ref mut dlg) = self.browser_dialog {
             dlg.show_interact();
+        }
+    }
+
+    pub fn set_browser_live_mode(&mut self, live: bool) {
+        if let Some(ref mut dlg) = self.browser_dialog {
+            dlg.set_live_mode(live);
         }
     }
 
@@ -474,6 +568,13 @@ impl MediaItem {
             browser_w: self.browser_w,
             browser_h: self.browser_h,
             custom_css: self.custom_css.clone(),
+            is_muted: self.is_muted,
+            volume: self.volume,
+            audio_device_desc: self
+                .audio_device
+                .as_ref()
+                .map(|d| d.description.clone())
+                .or_else(|| self.pending_audio_device_desc.clone()),
         }
     }
 }

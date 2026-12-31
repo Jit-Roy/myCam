@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, CornerRadius, FontFamily, FontId, Layout, Margin, RichText, Stroke, vec2};
+use eframe::egui::{self, Align, CornerRadius, FontFamily, FontId, Layout, Margin, RichText, ScrollArea, Stroke, vec2};
 
 use crate::ui::theme::{self, Palette};
 
@@ -33,90 +33,99 @@ impl MyCamApp {
         let has_sel = self.selected_item().is_some();
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
             theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.set_width((w - 20.0).max(120.0));
-                ui.set_height((h - 16.0).max(140.0));
+                ui.set_width((w - 22.0).max(120.0));
+                ui.set_height((h - 18.0).max(80.0));
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
 
                 let icon = self.icons.sized(ctx, "maximize", 14);
                 theme::section_header_row(ui, icon, "TRANSFORM");
 
-                let lbl_w = 64.0f32;
-                let spin_w =
-                    (ui.available_width() - lbl_w - ui.spacing().item_spacing.x).max(80.0);
+                let list_h = ui.available_height().max(24.0);
+                let inner_w = ui.available_width();
                 let mut changed = false;
 
-                let mut row_spin = |key: &str,
-                                    label: &str,
-                                    val: &mut f64,
-                                    range: std::ops::RangeInclusive<f64>,
-                                    speed: f64,
-                                    suffix: &str| {
-                    ui.horizontal(|ui| {
-                        ui.allocate_ui_with_layout(
-                            vec2(lbl_w, theme::CONTROL_HEIGHT),
-                            Layout::left_to_right(Align::Center),
-                            |ui| {
-                                ui.set_min_size(vec2(lbl_w, theme::CONTROL_HEIGHT));
-                                ui.label(
-                                    RichText::new(label)
-                                        .size(12.5)
-                                        .color(Palette::TEXT_PRIMARY),
-                                );
-                            },
-                        );
-                        let r = if has_sel {
-                            let mut dv = egui::DragValue::new(val)
-                                .range(range)
-                                .speed(speed)
-                                .min_decimals(2)
-                                .max_decimals(2)
-                                .min_size(vec2(spin_w, theme::CONTROL_HEIGHT));
-                            if !suffix.is_empty() {
-                                dv = dv.suffix(suffix);
-                            }
-                            let resp = ui.add_sized(vec2(spin_w, theme::CONTROL_HEIGHT), dv);
-                            if resp.changed() {
-                                changed = true;
-                            }
-                            resp
-                        } else {
-                            let (box_rect, resp) = ui.allocate_exact_size(
-                                vec2(spin_w, theme::CONTROL_HEIGHT),
-                                egui::Sense::hover(),
-                            );
-                            ui.painter().rect(
-                                box_rect,
-                                CornerRadius::same(4),
-                                Palette::SURFACE_BG,
-                                Stroke::new(1.0, Palette::INPUT_BORDER),
-                                egui::StrokeKind::Inside,
-                            );
-                            let txt = format!("{:.2}{suffix}", *val);
-                            ui.painter().text(
-                                box_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                txt,
-                                FontId::new(12.5, FontFamily::Proportional),
-                                Palette::TEXT_WHITE,
-                            );
-                            resp
-                        };
-                        self.audit.widgets.insert(
-                            key.to_string(),
-                            WidgetAuditRect::capture(
-                                r.rect,
-                                has_sel,
-                                format!("{label} {:.2}{suffix}", *val),
-                            ),
-                        );
-                    });
-                };
+                ScrollArea::vertical()
+                    .id_salt("transform_scroll")
+                    .max_height(list_h)
+                    .max_width(inner_w)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let lbl_w = 56.0f32;
+                        let spin_w = (ui.available_width() - lbl_w - ui.spacing().item_spacing.x).max(60.0);
 
-                row_spin("spin_x", "Pos X:", &mut self.tf_x, -4000.0..=4000.0, 10.0, "");
-                row_spin("spin_y", "Pos Y:", &mut self.tf_y, -4000.0..=4000.0, 10.0, "");
-                row_spin("spin_w", "Width:", &mut self.tf_w, 10.0..=7680.0, 20.0, "");
-                row_spin("spin_h", "Height:", &mut self.tf_h, 10.0..=4320.0, 20.0, "");
-                row_spin("spin_rot", "Rotation:", &mut self.tf_rot, 0.0..=360.0, 5.0, "°");
+                        let mut row_spin = |key: &str,
+                                            label: &str,
+                                            val: &mut f64,
+                                            range: std::ops::RangeInclusive<f64>,
+                                            speed: f64,
+                                            suffix: &str| {
+                            ui.horizontal(|ui| {
+                                ui.allocate_ui_with_layout(
+                                    vec2(lbl_w, theme::CONTROL_HEIGHT),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.set_min_size(vec2(lbl_w, theme::CONTROL_HEIGHT));
+                                        ui.label(
+                                            RichText::new(label)
+                                                .size(12.5)
+                                                .color(Palette::TEXT_PRIMARY),
+                                        );
+                                    },
+                                );
+                                let r = if has_sel {
+                                    let mut dv = egui::DragValue::new(val)
+                                        .range(range)
+                                        .speed(speed)
+                                        .min_decimals(2)
+                                        .max_decimals(2)
+                                        .min_size(vec2(spin_w, theme::CONTROL_HEIGHT));
+                                    if !suffix.is_empty() {
+                                        dv = dv.suffix(suffix);
+                                    }
+                                    let resp = ui.add_sized(vec2(spin_w, theme::CONTROL_HEIGHT), dv);
+                                    if resp.changed() {
+                                        changed = true;
+                                    }
+                                    resp
+                                } else {
+                                    let (box_rect, resp) = ui.allocate_exact_size(
+                                        vec2(spin_w, theme::CONTROL_HEIGHT),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect(
+                                        box_rect,
+                                        CornerRadius::same(4),
+                                        Palette::SURFACE_BG,
+                                        Stroke::new(1.0, Palette::INPUT_BORDER),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    let txt = format!("{:.2}{suffix}", *val);
+                                    ui.painter().text(
+                                        box_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        txt,
+                                        FontId::new(12.5, FontFamily::Proportional),
+                                        Palette::TEXT_WHITE,
+                                    );
+                                    resp
+                                };
+                                self.audit.widgets.insert(
+                                    key.to_string(),
+                                    WidgetAuditRect::capture(
+                                        r.rect,
+                                        has_sel,
+                                        format!("{label} {:.2}{suffix}", *val),
+                                    ),
+                                );
+                            });
+                        };
+
+                        row_spin("spin_x", "Pos X:", &mut self.tf_x, -4000.0..=4000.0, 10.0, "");
+                        row_spin("spin_y", "Pos Y:", &mut self.tf_y, -4000.0..=4000.0, 10.0, "");
+                        row_spin("spin_w", "Width:", &mut self.tf_w, 10.0..=7680.0, 20.0, "");
+                        row_spin("spin_h", "Height:", &mut self.tf_h, 10.0..=4320.0, 20.0, "");
+                        row_spin("spin_rot", "Rotation:", &mut self.tf_rot, 0.0..=360.0, 5.0, "°");
+                    });
 
                 if changed {
                     let (x, y, ww, hh, rot) =
@@ -147,15 +156,15 @@ impl MyCamApp {
 
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
             theme::panel_card_frame(Margin::symmetric(10, 8)).show(ui, |ui| {
-                ui.set_width((w - 20.0).max(120.0));
-                ui.set_height((h - 16.0).max(140.0));
+                ui.set_width((w - 22.0).max(120.0));
+                ui.set_height((h - 18.0).max(80.0));
                 ui.spacing_mut().item_spacing = vec2(4.0, 3.0);
 
                 let icon = self.icons.sized(ctx, "stretch", 14);
                 theme::section_header_row(ui, icon, "PLACING");
 
-                let bw = ui.available_width();
-                let btn_h = theme::CONTROL_HEIGHT;
+                let list_h = ui.available_height().max(24.0);
+                let inner_w = ui.available_width();
                 let buttons: [(&'static str, &'static str, &'static str); 7] = [
                     ("btn_fit", "fit", "Fit to screen"),
                     ("btn_stretch", "stretch", "Stretch to screen"),
@@ -166,25 +175,34 @@ impl MyCamApp {
                     ("btn_flip_v", "flip-v", "Flip Vertical"),
                 ];
 
-                for (key, icon_name, label) in buttons {
-                    let ico = self.icons.sized(ctx, icon_name, 13);
-                    let r = theme::icon_text_button(
-                        ui,
-                        vec2(bw, btn_h),
-                        ico,
-                        label,
-                        false,
-                        true,
-                        false,
-                    );
-                    if r.clicked() {
-                        clicked_action = Some(key);
-                    }
-                    self.audit.widgets.insert(
-                        key.into(),
-                        WidgetAuditRect::capture(r.rect, true, label),
-                    );
-                }
+                ScrollArea::vertical()
+                    .id_salt("placing_scroll")
+                    .max_height(list_h)
+                    .max_width(inner_w)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let bw = ui.available_width();
+                        let btn_h = theme::CONTROL_HEIGHT;
+                        for (key, icon_name, label) in buttons {
+                            let ico = self.icons.sized(ctx, icon_name, 13);
+                            let r = theme::icon_text_button(
+                                ui,
+                                vec2(bw, btn_h),
+                                ico,
+                                label,
+                                false,
+                                true,
+                                false,
+                            );
+                            if r.clicked() {
+                                clicked_action = Some(key);
+                            }
+                            self.audit.widgets.insert(
+                                key.into(),
+                                WidgetAuditRect::capture(r.rect, true, label),
+                            );
+                        }
+                    });
             });
         });
 

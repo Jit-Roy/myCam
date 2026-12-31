@@ -1,4 +1,4 @@
-use eframe::egui::{self, Align, Layout, Margin, RichText, vec2};
+use eframe::egui::{self, Margin, RichText, vec2};
 
 use crate::core::camera_cloak::CameraCloak;
 use crate::ui::theme::{self, ButtonStyle, Palette};
@@ -7,19 +7,13 @@ use super::MyCamApp;
 use super::types::{ASPECT_PRESETS, FPS_OPTIONS, WidgetAuditRect};
 
 impl MyCamApp {
-    pub fn show_controls_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, height: f32) {
-        let panel_w = 340.0f32;
-        ui.allocate_ui_with_layout(
-            vec2(panel_w, height),
-            Layout::top_down(Align::LEFT),
-            |ui| {
-                let card_resp = theme::panel_card_frame(Margin::symmetric(16, 14)).show(ui, |ui| {
-                    ui.set_width(panel_w - 32.0);
-                    ui.set_min_height((height - 28.0).max(250.0));
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+    pub fn show_controls_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, panel_w: f32) {
+        let card_resp = theme::panel_card_frame(Margin::symmetric(14, 12)).show(ui, |ui| {
+                    ui.set_width((panel_w - 30.0).max(160.0));
+                    ui.spacing_mut().item_spacing = vec2(8.0, 7.0);
 
                     let sliders_icon = self.icons.sized(ctx, "sliders", 14);
-                    theme::section_header_row(ui, sliders_icon, "CONTROLS & OUTPUT");
+                    theme::section_header_row(ui, sliders_icon, "VIRTUAL CAMERA & VIDEO");
 
                     let (vcam_text, vcam_icon_name) = if self.is_live {
                         ("Stop Virtual Camera", "camera-dark")
@@ -76,54 +70,6 @@ impl MyCamApp {
                         self.cloak_dialog
                             .open(&cur_id, self.disabled_cams.clone());
                     }
-
-                    ui.label(
-                        RichText::new("Audio Output Device:")
-                            .size(11.5)
-                            .strong()
-                            .color(Palette::TEXT_MUTED),
-                    );
-                    let cur_audio_label = self
-                        .audio_devices
-                        .get(self.selected_audio_idx)
-                        .map(|d| theme::elide_right(&d.display_label, 38))
-                        .unwrap_or_else(|| "Default Output Device".to_string());
-                    let audio_w = ui.available_width();
-                    let chevron = self.icons.sized(ctx, "chevron-dropdown", 10);
-                    let audio_resp = theme::styled_combo(
-                        ui,
-                        "audio_device_combo",
-                        vec2(audio_w, 30.0),
-                        &cur_audio_label,
-                        chevron,
-                        |ui| {
-                            let mut changed_idx = None;
-                            for (i, dev) in self.audio_devices.iter().enumerate() {
-                                if ui
-                                    .selectable_label(
-                                        i == self.selected_audio_idx,
-                                        &dev.display_label,
-                                    )
-                                    .clicked()
-                                {
-                                    changed_idx = Some(i);
-                                }
-                            }
-                            if let Some(i) = changed_idx {
-                                self.selected_audio_idx = i;
-                                let chosen = self.audio_devices[i].clone();
-                                for sc in self.scene_manager.scenes.values_mut() {
-                                    for item in &mut sc.items {
-                                        item.set_audio_device(chosen.clone());
-                                    }
-                                }
-                            }
-                        },
-                    );
-                    self.audit.widgets.insert(
-                        "audio_device_combo".into(),
-                        WidgetAuditRect::capture(audio_resp.rect, true, cur_audio_label),
-                    );
 
                     ui.label(
                         RichText::new("Aspect Ratio:")
@@ -241,9 +187,7 @@ impl MyCamApp {
                 });
                 self.audit.widgets.insert(
                     "controls_panel".into(),
-                    WidgetAuditRect::capture(card_resp.response.rect, true, "CONTROLS & OUTPUT"),
+                    WidgetAuditRect::capture(card_resp.response.rect, true, "VIRTUAL CAMERA & VIDEO"),
                 );
-            },
-        );
     }
 }

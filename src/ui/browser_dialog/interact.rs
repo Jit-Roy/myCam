@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -12,10 +12,29 @@ use super::DEFAULT_CSS;
 use super::webview_host::run_webview_thread;
 
 pub const WM_APP_CMD: u32 = WM_APP + 10;
+pub const WM_APP_ACK: u32 = WM_APP + 11;
+pub const IDT_ACK_TIMER: usize = 1001;
+pub const IDT_METER_TIMER: usize = 1002;
+
+static WV2_ARGS_ONCE: std::sync::Once = std::sync::Once::new();
+
+pub fn ensure_webview2_browser_args() {
+    WV2_ARGS_ONCE.call_once(|| {
+        if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+            unsafe {
+                std::env::set_var(
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    "--enable-gpu --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --disable-extensions --disable-blink-features=DocumentPictureInPictureAPI --disable-features=CalculateNativeWinOcclusion,GlobalShortcutsPortal,HardwareMediaKeyHandling,LiveCaption,LocalNetworkAccessChecksWebSockets,MediaRouter,StorageNotificationService,WebBluetooth,EnableWindowsGamingInputDataFetcher --autoplay-policy=no-user-gesture-required",
+                );
+            }
+        }
+    });
+}
 
 pub enum BrowserCmd {
     ShowInteract,
     HideInteract,
+    SetLiveMode(bool),
     Navigate(String),
     InjectCss(String),
     UpdateSettings {
@@ -26,6 +45,7 @@ pub enum BrowserCmd {
     },
     SetAudioDevice(String),
     SetMuted(bool),
+    SetVolume(f32),
     Destroy,
 }
 
@@ -38,11 +58,13 @@ pub struct BrowserInteractDialog {
     pub custom_css: String,
     pub audio_device_name: Option<String>,
     pub muted: bool,
+    pub volume: f32,
 
     latest_frame: Arc<Mutex<Option<FrameBuffer>>>,
     navigated_url: Arc<Mutex<Option<String>>>,
     screencast_active_flag: Arc<AtomicBool>,
     interact_open_flag: Arc<AtomicBool>,
+    audio_level_bits: Arc<AtomicU32>,
     cmd_tx: Option<mpsc::Sender<BrowserCmd>>,
     thread_hwnd: Arc<Mutex<Option<isize>>>,
     worker: Option<JoinHandle<()>>,
@@ -60,6 +82,7 @@ impl BrowserInteractDialog {
         let navigated_url = Arc::new(Mutex::new(None));
         let screencast_active_flag = Arc::new(AtomicBool::new(false));
         let interact_open_flag = Arc::new(AtomicBool::new(false));
+        let audio_level_bits = Arc::new(AtomicU32::new(0));
         let thread_hwnd = Arc::new(Mutex::new(None));
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<BrowserCmd>();
@@ -74,6 +97,7 @@ impl BrowserInteractDialog {
         let n_clone = Arc::clone(&navigated_url);
         let s_clone = Arc::clone(&screencast_active_flag);
         let o_clone = Arc::clone(&interact_open_flag);
+        let a_clone = Arc::clone(&audio_level_bits);
         let h_clone = Arc::clone(&thread_hwnd);
 
         let worker = std::thread::Builder::new()
@@ -81,7 +105,7 @@ impl BrowserInteractDialog {
             .spawn(move || {
                 run_webview_thread(
                     t_name, t_url, t_w, t_h, t_audio, cmd_rx, f_clone, n_clone, s_clone, o_clone,
-                    h_clone,
+                    a_clone, h_clone,
                 );
             })
             .ok();
@@ -95,10 +119,12 @@ impl BrowserInteractDialog {
             custom_css: DEFAULT_CSS.to_string(),
             audio_device_name: audio_device_name.map(|s| s.to_string()),
             muted: false,
+            volume: 1.0,
             latest_frame,
             navigated_url,
             screencast_active_flag,
             interact_open_flag,
+            audio_level_bits,
             cmd_tx: Some(cmd_tx),
             thread_hwnd,
             worker,
@@ -158,7 +184,26 @@ impl BrowserInteractDialog {
 
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
+        if muted {
+            self.audio_level_bits.store(0, Ordering::Relaxed);
+        }
         self.send_cmd(BrowserCmd::SetMuted(muted));
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if self.volume <= 0.001 {
+            self.audio_level_bits.store(0, Ordering::Relaxed);
+        }
+        self.send_cmd(BrowserCmd::SetVolume(self.volume));
+    }
+
+    pub fn audio_level(&self) -> f32 {
+        f32::from_bits(self.audio_level_bits.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+    }
+
+    pub fn set_live_mode(&mut self, live: bool) {
+        self.send_cmd(BrowserCmd::SetLiveMode(live));
     }
 
     pub fn show_interact(&mut self) {

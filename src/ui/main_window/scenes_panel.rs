@@ -9,14 +9,14 @@ impl MyCamApp {
     pub fn show_scenes_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, h: f32) {
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
             theme::panel_card_frame(Margin::same(10)).show(ui, |ui| {
-                ui.set_width((w - 20.0).max(80.0));
-                ui.set_height((h - 20.0).max(140.0));
+                ui.set_width((w - 22.0).max(80.0));
+                ui.set_height((h - 22.0).max(80.0));
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
 
                 let icon = self.icons.sized(ctx, "film", 14);
                 theme::section_header_row(ui, icon, "SCENES");
 
-                let list_h = (ui.available_height() - 36.0).max(60.0);
+                let list_h = (ui.available_height() - 40.0).max(20.0);
                 let inner_w = ui.available_width();
                 let mut switch_target = None;
 

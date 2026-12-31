@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod audio_mixer;
 pub mod audit;
 pub mod cloak_dialog;
 pub mod controls_panel;
@@ -13,7 +14,10 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align, Frame, Layout, Margin, Vec2, vec2};
+use eframe::egui::{
+    self, Align, CursorIcon, Frame, Layout, Margin, Pos2, Rect, ResizeDirection, ScrollArea, Vec2,
+    ViewportCommand, vec2,
+};
 
 use crate::core::app_cache::AppCacheManager;
 use crate::core::camera_cloak::CameraCloak;
@@ -362,6 +366,13 @@ impl MyCamApp {
         self.audit.window_width = content_rect.width();
         self.audit.window_height = content_rect.height();
 
+        if let Some(mx) = ctx.input(|i| i.viewport().maximized) {
+            self.is_maximized_state = mx;
+        }
+        if !self.is_maximized_state {
+            self.handle_window_resize_edges(&ctx, content_rect);
+        }
+
         let outer_frame = Frame::new().fill(Palette::WINDOW_BG).inner_margin(Margin::ZERO);
         egui::CentralPanel::default()
             .frame(outer_frame)
@@ -381,20 +392,22 @@ impl MyCamApp {
                         ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
 
                         let rem_h = ui.available_height();
-                        let usable = (rem_h - 30.0 - 20.0).max(400.0);
-                        let dock_h = 266.0f32.min((usable - 270.0).max(236.0));
-                        let upper_h = (usable - dock_h).max(280.0);
+                        let usable = (rem_h - 60.0).max(180.0);
+                        let dock_h = (usable * 0.39).clamp(150.0, 276.0);
+                        let upper_h = (usable - dock_h).max(160.0);
 
-                        let scene_items_meta: HashMap<u64, (ItemType, bool)> = self
-                            .scene_manager
-                            .active_scene()
-                            .map(|s| {
-                                s.items
-                                    .iter()
-                                    .map(|i| (i.id, (i.item_type, i.is_missing)))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let dt_secs = ctx.input(|i| i.stable_dt.clamp(0.001, 0.1));
+                        let mut scene_items_meta: HashMap<u64, (ItemType, bool, bool)> =
+                            HashMap::new();
+                        if let Some(sc) = self.scene_manager.active_scene_mut() {
+                            for item in &mut sc.items {
+                                if matches!(item.item_type, ItemType::Video | ItemType::Browser) {
+                                    item.update_audio_meter(dt_secs);
+                                }
+                                scene_items_meta
+                                    .insert(item.id, (item.item_type, item.is_missing, item.is_muted));
+                            }
+                        }
 
                         let mut canvas_action: Option<(String, Option<u64>)> = None;
                         ui.allocate_ui_with_layout(
@@ -402,7 +415,9 @@ impl MyCamApp {
                             Layout::left_to_right(Align::TOP),
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
-                                let canvas_w = (ui.available_width() - 350.0).max(160.0);
+                                let total_row_w = ui.available_width();
+                                let right_w = (total_row_w * 0.28).clamp(250.0, 340.0);
+                                let canvas_w = (total_row_w - right_w - 10.0).max(160.0);
                                 ui.allocate_ui_with_layout(
                                     vec2(canvas_w, upper_h),
                                     Layout::top_down(Align::LEFT),
@@ -421,6 +436,8 @@ impl MyCamApp {
                                             |ui, target_id| {
                                                 Self::populate_canvas_context_menu(
                                                     ui,
+                                                    &ctx,
+                                                    &mut self.icons,
                                                     target_id,
                                                     &scene_items_meta,
                                                     &mut canvas_action,
@@ -446,7 +463,31 @@ impl MyCamApp {
                                         }
                                     },
                                 );
-                                self.show_controls_panel(ui, &ctx, upper_h);
+                                ui.allocate_ui_with_layout(
+                                    vec2(right_w, upper_h),
+                                    Layout::top_down(Align::LEFT),
+                                    |ui| {
+                                        if upper_h < 360.0 {
+                                            ScrollArea::vertical()
+                                                .id_salt("right_column_scroll")
+                                                .max_height(upper_h)
+                                                .max_width(right_w)
+                                                .auto_shrink([false, false])
+                                                .show(ui, |ui| {
+                                                    let cw = ui.available_width().max(180.0);
+                                                    ui.spacing_mut().item_spacing.y = 10.0;
+                                                    self.show_controls_panel(ui, &ctx, cw);
+                                                    let mixer_h = ui.available_height().max(170.0);
+                                                    self.show_audio_mixer_panel(ui, &ctx, cw, mixer_h);
+                                                });
+                                        } else {
+                                            ui.spacing_mut().item_spacing.y = 10.0;
+                                            self.show_controls_panel(ui, &ctx, right_w);
+                                            let mixer_h = ui.available_height().max(80.0);
+                                            self.show_audio_mixer_panel(ui, &ctx, right_w, mixer_h);
+                                        }
+                                    },
+                                );
                             },
                         );
 
@@ -462,25 +503,89 @@ impl MyCamApp {
         self.process_dialogs(&ctx);
         self.step_audit_and_screenshots(&ctx);
 
-        ctx.request_repaint_after(Duration::from_secs_f64(1.0 / (self.fps.max(15) as f64)));
+        let interact_open_offline = !self.is_live
+            && self
+                .scene_manager
+                .active_scene()
+                .map(|s| {
+                    s.items.iter().any(|i| {
+                        i.item_type == ItemType::Browser
+                            && i.browser_dialog.as_ref().is_some_and(|d| d.is_open)
+                    })
+                })
+                .unwrap_or(false);
+
+        if interact_open_offline {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else {
+            ctx.request_repaint_after(Duration::from_secs_f64(1.0 / (self.fps.max(15) as f64)));
+        }
+    }
+
+    fn handle_window_resize_edges(&self, ctx: &egui::Context, win_rect: Rect) {
+        let edge = 6.0f32;
+        let corner = 12.0f32;
+        let (hover_pos, pressed) =
+            ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
+        let Some(p) = hover_pos else {
+            return;
+        };
+
+        let detect = |pt: Pos2| -> Option<(ResizeDirection, CursorIcon)> {
+            let near_left = pt.x <= win_rect.min.x + edge;
+            let near_right = pt.x >= win_rect.max.x - edge;
+            let near_top = pt.y <= win_rect.min.y + edge;
+            let near_bottom = pt.y >= win_rect.max.y - edge;
+            let in_left_c = pt.x <= win_rect.min.x + corner;
+            let in_right_c = pt.x >= win_rect.max.x - corner;
+            let in_top_c = pt.y <= win_rect.min.y + corner;
+            let in_bottom_c = pt.y >= win_rect.max.y - corner;
+
+            if (near_top && in_left_c) || (near_left && in_top_c) {
+                Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe))
+            } else if (near_top && in_right_c) || (near_right && in_top_c) {
+                Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw))
+            } else if (near_bottom && in_left_c) || (near_left && in_bottom_c) {
+                Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw))
+            } else if (near_bottom && in_right_c) || (near_right && in_bottom_c) {
+                Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe))
+            } else if near_top {
+                Some((ResizeDirection::North, CursorIcon::ResizeNorth))
+            } else if near_bottom {
+                Some((ResizeDirection::South, CursorIcon::ResizeSouth))
+            } else if near_left {
+                Some((ResizeDirection::West, CursorIcon::ResizeWest))
+            } else if near_right {
+                Some((ResizeDirection::East, CursorIcon::ResizeEast))
+            } else {
+                None
+            }
+        };
+
+        if let Some((dir, icon)) = detect(p) {
+            ctx.set_cursor_icon(icon);
+            if pressed {
+                ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+            }
+        }
     }
 
     fn populate_canvas_context_menu(
         ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        icons: &mut crate::ui::icon_provider::IconProvider,
         target_id: Option<u64>,
-        meta: &HashMap<u64, (ItemType, bool)>,
+        meta: &HashMap<u64, (ItemType, bool, bool)>,
         canvas_action: &mut Option<(String, Option<u64>)>,
     ) {
+        theme::configure_context_menu(ui);
+
         if let Some(tid) = target_id
-            && let Some(&(itype, is_miss)) = meta.get(&tid)
+            && let Some(&(itype, is_miss, is_muted)) = meta.get(&tid)
         {
             if itype == ItemType::Browser {
-                if ui.button("Interact").clicked() {
+                if theme::context_menu_item(ui, icons.sized(ctx, "interact", 14), "Interact", None).clicked() {
                     *canvas_action = Some(("interact".into(), Some(tid)));
-                    ui.close();
-                }
-                if ui.button("Properties...").clicked() {
-                    *canvas_action = Some(("props".into(), Some(tid)));
                     ui.close();
                 }
             } else {
@@ -489,35 +594,50 @@ impl MyCamApp {
                 } else {
                     "Replace File..."
                 };
-                if ui.button(lbl).clicked() {
+                let relink_icon = if is_miss {
+                    "alert"
+                } else if itype == ItemType::Photo {
+                    "image"
+                } else {
+                    "film"
+                };
+                if theme::context_menu_item(ui, icons.sized(ctx, relink_icon, 14), lbl, None).clicked() {
                     *canvas_action = Some(("relink".into(), Some(tid)));
                     ui.close();
                 }
-                if ui.button("Properties...").clicked() {
-                    *canvas_action = Some(("props".into(), Some(tid)));
+            }
+            if theme::context_menu_item(ui, icons.sized(ctx, "sliders", 14), "Properties...", None).clicked() {
+                *canvas_action = Some(("props".into(), Some(tid)));
+                ui.close();
+            }
+            if matches!(itype, ItemType::Video | ItemType::Browser) {
+                let mute_lbl = if is_muted { "Unmute" } else { "Mute" };
+                let mute_ico = if is_muted { "volume-2" } else { "volume-x" };
+                if theme::context_menu_item(ui, icons.sized(ctx, mute_ico, 14), mute_lbl, None).clicked() {
+                    *canvas_action = Some(("mute".into(), Some(tid)));
                     ui.close();
                 }
             }
-            ui.separator();
+            theme::context_menu_separator(ui);
         }
-        for (lbl, cmd) in [
-            ("Flip Horizontal", "flip_h"),
-            ("Flip Vertical", "flip_v"),
+        for (icon_name, lbl, cmd) in [
+            ("flip-h", "Flip Horizontal", "flip_h"),
+            ("flip-v", "Flip Vertical", "flip_v"),
         ] {
-            if ui.button(lbl).clicked() {
+            if theme::context_menu_item(ui, icons.sized(ctx, icon_name, 14), lbl, None).clicked() {
                 *canvas_action = Some((cmd.into(), target_id));
                 ui.close();
             }
         }
-        ui.separator();
-        for (lbl, cmd) in [
-            ("Fit to screen\tCtrl+F", "fit"),
-            ("Stretch to screen\tCtrl+S", "stretch"),
-            ("Center to screen\tCtrl+D", "center"),
-            ("Center Vertically", "center_v"),
-            ("Center Horizontally", "center_h"),
+        theme::context_menu_separator(ui);
+        for (icon_name, lbl, sc, cmd) in [
+            ("fit", "Fit to screen", Some("Ctrl+F"), "fit"),
+            ("stretch", "Stretch to screen", Some("Ctrl+S"), "stretch"),
+            ("center", "Center to screen", Some("Ctrl+D"), "center"),
+            ("center-v", "Center Vertically", None, "center_v"),
+            ("center-h", "Center Horizontally", None, "center_h"),
         ] {
-            if ui.button(lbl).clicked() {
+            if theme::context_menu_item(ui, icons.sized(ctx, icon_name, 14), lbl, sc).clicked() {
                 *canvas_action = Some((cmd.into(), target_id));
                 ui.close();
             }
@@ -534,6 +654,15 @@ impl MyCamApp {
                 }
             }
             ("props", Some(id)) => self.open_properties_for_item(id),
+            ("mute", Some(id)) => {
+                if let Some(sc) = self.scene_manager.active_scene_mut()
+                    && let Some(item) = sc.find_item_mut(id)
+                {
+                    let next = !item.is_muted;
+                    item.set_muted(next);
+                    sc.dirty = true;
+                }
+            }
             ("relink", Some(id)) => self.relink_item_via_picker(id),
             ("flip_h", _) => self.flip_h_selected(),
             ("flip_v", _) => self.flip_v_selected(),

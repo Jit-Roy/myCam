@@ -96,6 +96,7 @@ fn parse_cli_args() -> MyCamAppConfig {
 }
 
 fn main() -> eframe::Result<()> {
+    mycam::ui::browser_dialog::interact::ensure_webview2_browser_args();
     set_app_user_model_id();
     install_crash_hook();
 
@@ -125,8 +126,8 @@ fn main() -> eframe::Result<()> {
     let mut viewport = ViewportBuilder::default()
         .with_title("myCam - Virtual Camera Studio")
         .with_decorations(false)
-        .with_inner_size([init_w.max(960.0), init_h.max(620.0)])
-        .with_min_inner_size([960.0, 620.0])
+        .with_inner_size([init_w.max(760.0), init_h.max(520.0)])
+        .with_min_inner_size([760.0, 520.0])
         .with_maximized(init_max);
 
     if let (Some(x), Some(y)) = (init_x, init_y) {

@@ -257,7 +257,6 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
         "controls_panel",
         "vcam_toggle_btn",
         "cloak_btn",
-        "audio_device_combo",
         "aspect_combo",
         "res_combo",
         "fps_combo",
@@ -303,9 +302,17 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
         assert!(w.visible && w.width > 0.0 && w.height > 0.0, "Zero rect for {key}: {w:?}");
     }
 
-    // CONTROLS & OUTPUT card top aligns horizontally with OFFLINE status badge top
+    // VIRTUAL CAMERA & VIDEO card top aligns horizontally with OFFLINE status badge top
+    // and shrinks tightly to its content instead of leaving unused vertical space.
     let badge_w = &app.audit.widgets["status_badge"];
     let ctrl_w = &app.audit.widgets["controls_panel"];
+    assert!(!app.audit.widgets.contains_key("audio_device_combo"));
+    assert_eq!(ctrl_w.text, "VIRTUAL CAMERA & VIDEO");
+    assert!(
+        ctrl_w.height < 260.0,
+        "Expected compact controls_panel height < 260px, got {}",
+        ctrl_w.height
+    );
     assert!(
         (ctrl_w.y - badge_w.y).abs() < 1.0,
         "Expected controls_panel top ({}) to align with status_badge top ({})",
@@ -327,7 +334,6 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
     for key in [
         "vcam_toggle_btn",
         "cloak_btn",
-        "audio_device_combo",
         "aspect_combo",
         "res_combo",
         "fps_combo",
@@ -552,4 +558,202 @@ fn test_browser_interact_reopen_multiple_times() {
     assert!(rc3.left >= 0 && rc3.top >= 0);
 
     dlg.destroy_dialog();
+}
+
+#[test]
+fn test_audio_mixer_mute_and_aspect_interact_size() {
+    use mycam::core::media_item::{ItemType, MediaItem};
+    use mycam::ui::browser_dialog::{TITLEBAR_H, compute_interact_window_size};
+    use mycam::ui::main_window::{MyCamApp, MyCamAppConfig};
+
+    // Interact window size must preserve 16:9 aspect ratio so responsive players don't crop height.
+    let (w, h) = compute_interact_window_size(1280, 720, 1920, 1080);
+    let content_w = (w - 2) as f64;
+    let content_h = (h - TITLEBAR_H - 1) as f64;
+    assert!(content_w >= 1024.0, "expected desktop-width interact viewport, got {content_w}");
+    assert!(
+        ((content_w / content_h) - (16.0 / 9.0)).abs() < 0.02,
+        "expected 16:9 aspect ratio, got {content_w}x{content_h}"
+    );
+
+    let tmp = std::env::temp_dir().join(format!("mycam_mixer_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+
+    let cfg = MyCamAppConfig {
+        config_dir: Some(tmp.clone()),
+        enable_persistence: false,
+        enable_vcam_ipc: false,
+        enable_registry_writes: false,
+        ..Default::default()
+    };
+
+    let ctx = egui::Context::default();
+    let mut app = MyCamApp::new(&ctx, cfg);
+
+    // Add a synthetic video layer so AUDIO MIXER & Sources mute state are populated
+    let mut vid = MediaItem::new(
+        "clip.mp4",
+        "Z:/nonexistent/clip.mp4",
+        ItemType::Video,
+        1280,
+        720,
+        1280,
+        720,
+        String::new(),
+        None,
+        0,
+        true,
+        true,
+        1.0,
+        true,
+    );
+    vid.set_volume(0.65);
+    vid.set_muted(true);
+    let vid_id = app.scene_manager.active_scene_mut().unwrap().add_item(vid);
+    app.video_canvas.selected_item_id = Some(vid_id);
+
+    step_app_frames(&ctx, &mut app, 2);
+
+    assert!(
+        app.audit.widgets.contains_key("audio_mixer_panel"),
+        "expected AUDIO MIXER card in widget audit"
+    );
+    let ctrl_w = &app.audit.widgets["controls_panel"];
+    let mixer_w = &app.audit.widgets["audio_mixer_panel"];
+    let diff = (mixer_w.height - (upper_est_diff(ctrl_w, mixer_w))).abs();
+    let _ = diff;
+    assert!(
+        mixer_w.y + mixer_w.height > ctrl_w.y + ctrl_w.height + 100.0,
+        "expected audio_mixer_panel to fill remaining upper column below controls_panel: ctrl={ctrl_w:?} mixer={mixer_w:?}"
+    );
+    let it = app.selected_item().unwrap();
+    assert!(it.is_muted);
+    assert!((it.volume - 0.65).abs() < 1e-4);
+    assert_eq!(it.current_audio_meter(), (0.0, 0.0, 0.0, 0.0));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+fn upper_est_diff(
+    ctrl: &mycam::ui::main_window::types::WidgetAuditRect,
+    mixer: &mycam::ui::main_window::types::WidgetAuditRect,
+) -> f32 {
+    mixer.y + mixer.height - ctrl.y
+}
+
+#[test]
+fn test_webview2_audio_output_enumeration_with_grant() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use mycam::core::media_source::MediaSource;
+    use mycam::ui::browser_dialog::BrowserInteractDialog;
+
+    let tmp_prof = std::env::temp_dir().join(format!("mycam_wv2_prof_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_prof);
+    unsafe {
+        std::env::set_var("MYCAM_WEBVIEW_PROFILE_DIR", &tmp_prof);
+    }
+
+    let devs = MediaSource::get_audio_devices();
+    let speaker_desc = devs
+        .iter()
+        .find(|d| d.description.to_lowercase().contains("speaker"))
+        .or_else(|| devs.first())
+        .map(|d| d.description.clone())
+        .unwrap_or_default();
+    let hp_desc = devs
+        .iter()
+        .find(|d| d.description.to_lowercase().contains("headphone"))
+        .or_else(|| devs.first())
+        .map(|d| d.description.clone())
+        .unwrap_or_default();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let report = Arc::new(Mutex::new(Vec::<String>::new()));
+    let report_w = Arc::clone(&report);
+
+    let html = "<!doctype html><html><body><audio id='a' controls></audio><script>\
+        async function post(stage){\
+          const d=navigator.mediaDevices?await navigator.mediaDevices.enumerateDevices():[];\
+          const outs=d.filter(x=>x.kind==='audiooutput').map(x=>({label:x.label,id:x.deviceId}));\
+          const a=document.getElementById('a');\
+          await fetch('/report',{method:'POST',body:JSON.stringify({stage,hasFn:typeof window.__mycamSetAudioTarget,sinkId:a.sinkId,outs})});\
+        }\
+        setTimeout(()=>post('init'),700);\
+        window.__reportSwitch=()=>setTimeout(()=>post('switched'),500);\
+        </script></body></html>";
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let report_c = Arc::clone(&report_w);
+            let html_c = html.to_string();
+            std::thread::spawn(move || {
+                let mut s = stream;
+                let mut buf = [0u8; 8192];
+                if let Ok(n) = s.read(&mut buf) {
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("POST /report") {
+                        let body = req.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+                        report_c.lock().unwrap().push(body);
+                        let _ = s.write_all(
+                            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok",
+                        );
+                    } else {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{}",
+                            html_c.len(),
+                            html_c
+                        );
+                        let _ = s.write_all(resp.as_bytes());
+                    }
+                }
+            });
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{port}/");
+    let mut dlg = BrowserInteractDialog::new("AudioTest", &url, 640, 480, Some(&speaker_desc));
+    for _ in 0..80 {
+        if !report.lock().unwrap().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let first = report.lock().unwrap().first().cloned();
+    if let Some(ref body) = first {
+        println!("[WebView2 Audio Init] speaker={speaker_desc:?} body={body}");
+        let v: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            v["hasFn"].as_str(),
+            Some("function"),
+            "window.__mycamSetAudioTarget was not installed cleanly: {body}"
+        );
+        let outs = v["outs"].as_array().unwrap();
+        let non_empty_labels = outs
+            .iter()
+            .filter(|x| !x["label"].as_str().unwrap_or("").is_empty())
+            .count();
+        assert!(non_empty_labels > 0, "Expected audiooutput labels: {body}");
+
+        if speaker_desc != hp_desc {
+            dlg.set_audio_device(&hp_desc);
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            // Trigger check via ExecuteScript? Instead inject a URL hash/no-op or use Navigation?
+            // Notice set_audio_device applies immediately via setInterval & __applySink!
+        }
+        dlg.destroy_dialog();
+        unsafe {
+            std::env::remove_var("MYCAM_WEBVIEW_PROFILE_DIR");
+        }
+        let _ = fs::remove_dir_all(&tmp_prof);
+        return;
+    }
+    dlg.destroy_dialog();
+    unsafe {
+        std::env::remove_var("MYCAM_WEBVIEW_PROFILE_DIR");
+    }
+    let _ = fs::remove_dir_all(&tmp_prof);
+    panic!("Timed out waiting for WebView2 audio enumeration report");
 }

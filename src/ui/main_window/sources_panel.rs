@@ -15,14 +15,14 @@ impl MyCamApp {
 
         let resp = ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::LEFT), |ui| {
             theme::panel_card_frame(Margin::same(10)).show(ui, |ui| {
-                ui.set_width((w - 20.0).max(120.0));
-                ui.set_height((h - 20.0).max(140.0));
+                ui.set_width((w - 22.0).max(120.0));
+                ui.set_height((h - 22.0).max(80.0));
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
 
                 let icon = self.icons.sized(ctx, "image", 14);
                 theme::section_header_row(ui, icon, "SOURCES (LAYERS)");
 
-                let list_h = (ui.available_height() - 36.0).max(60.0);
+                let list_h = (ui.available_height() - 40.0).max(20.0);
                 let inner_w = ui.available_width();
 
                 let mut display_rows = Vec::new();
@@ -155,12 +155,28 @@ impl MyCamApp {
                                 ));
                             }
                             row_resp.context_menu(|ui| {
+                                theme::configure_context_menu(ui);
+
                                 if *itype == ItemType::Browser {
-                                    if ui.button("Interact").clicked() {
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, "interact", 14),
+                                        "Interact",
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         action_to_run = Some(("interact".to_string(), *id));
                                         ui.close();
                                     }
-                                    if ui.button("Properties...").clicked() {
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, "sliders", 14),
+                                        "Properties...",
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         action_to_run = Some(("props".to_string(), *id));
                                         ui.close();
                                     }
@@ -170,34 +186,111 @@ impl MyCamApp {
                                     } else {
                                         "Replace File..."
                                     };
-                                    if ui.button(relink_lbl).clicked() {
+                                    let relink_icon = if *is_missing {
+                                        "alert"
+                                    } else if *itype == ItemType::Photo {
+                                        "image"
+                                    } else {
+                                        "film"
+                                    };
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, relink_icon, 14),
+                                        relink_lbl,
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         action_to_run = Some(("relink".to_string(), *id));
                                         ui.close();
                                     }
-                                    if ui.button("Reload").clicked() {
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, "restart", 14),
+                                        "Reload",
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         action_to_run = Some(("reload".to_string(), *id));
                                         ui.close();
                                     }
-                                    if ui.button("Properties...").clicked() {
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, "sliders", 14),
+                                        "Properties...",
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
                                         action_to_run = Some(("props".to_string(), *id));
                                         ui.close();
                                     }
                                 }
-                                ui.separator();
+                                theme::context_menu_separator(ui);
                                 let vis_lbl = if *visible { "Hide" } else { "Show" };
-                                if ui.button(vis_lbl).clicked() {
+                                let vis_icon = if *visible { "eye-off" } else { "eye" };
+                                if theme::context_menu_item(
+                                    ui,
+                                    self.icons.sized(ctx, vis_icon, 14),
+                                    vis_lbl,
+                                    None,
+                                )
+                                .clicked()
+                                {
                                     action_to_run = Some(("vis".to_string(), *id));
                                     ui.close();
                                 }
-                                if ui.button("Move Up").clicked() {
+                                if matches!(*itype, ItemType::Video | ItemType::Browser) {
+                                    let is_muted = self
+                                        .scene_manager
+                                        .active_scene()
+                                        .and_then(|s| s.find_item(*id))
+                                        .is_some_and(|i| i.is_muted);
+                                    let mute_lbl = if is_muted { "Unmute" } else { "Mute" };
+                                    let mute_icon = if is_muted { "volume-2" } else { "volume-x" };
+                                    if theme::context_menu_item(
+                                        ui,
+                                        self.icons.sized(ctx, mute_icon, 14),
+                                        mute_lbl,
+                                        None,
+                                    )
+                                    .clicked()
+                                    {
+                                        action_to_run = Some(("mute".to_string(), *id));
+                                        ui.close();
+                                    }
+                                }
+                                if theme::context_menu_item(
+                                    ui,
+                                    self.icons.sized(ctx, "chevron-up", 14),
+                                    "Move Up",
+                                    None,
+                                )
+                                .clicked()
+                                {
                                     action_to_run = Some(("up".to_string(), *id));
                                     ui.close();
                                 }
-                                if ui.button("Move Down").clicked() {
+                                if theme::context_menu_item(
+                                    ui,
+                                    self.icons.sized(ctx, "chevron-down", 14),
+                                    "Move Down",
+                                    None,
+                                )
+                                .clicked()
+                                {
                                     action_to_run = Some(("down".to_string(), *id));
                                     ui.close();
                                 }
-                                if ui.button("Remove").clicked() {
+                                if theme::context_menu_item(
+                                    ui,
+                                    self.icons.sized(ctx, "trash", 14),
+                                    "Remove",
+                                    None,
+                                )
+                                .clicked()
+                                {
                                     action_to_run = Some(("remove".to_string(), *id));
                                     ui.close();
                                 }
@@ -207,17 +300,21 @@ impl MyCamApp {
 
                 let has_sel = self.video_canvas.selected_item_id.is_some();
                 let sel_visible = self.selected_item().map(|i| i.visible).unwrap_or(true);
+
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let icon_btn_w = 28.0f32;
+                    let avail = ui.available_width();
+                    let icon_btn_w = if avail < 248.0 { 22.0f32 } else { 28.0f32 };
                     let fixed_w = icon_btn_w * 4.0 + 4.0 * 5.0;
-                    let flex_w = ((ui.available_width() - fixed_w) * 0.5).max(58.0);
+                    let flex_w = ((avail - fixed_w) * 0.5).max(36.0);
+                    let media_lbl = if flex_w < 84.0 { "Media" } else { "Add Media" };
+                    let url_lbl = if flex_w < 84.0 { "URL" } else { "Add URL" };
 
                     let add_media_r = theme::icon_text_button(
                         ui,
                         vec2(flex_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "plus", 12),
-                        "Add Media",
+                        media_lbl,
                         false,
                         true,
                         false,
@@ -230,7 +327,7 @@ impl MyCamApp {
                         ui,
                         vec2(flex_w, theme::CONTROL_HEIGHT),
                         self.icons.sized(ctx, "globe", 12),
-                        "Add URL",
+                        url_lbl,
                         false,
                         true,
                         false,
@@ -353,6 +450,15 @@ impl MyCamApp {
                     }
                 }
                 "vis" => self.toggle_item_visibility(id),
+                "mute" => {
+                    if let Some(sc) = self.scene_manager.active_scene_mut()
+                        && let Some(item) = sc.find_item_mut(id)
+                    {
+                        let next = !item.is_muted;
+                        item.set_muted(next);
+                        sc.dirty = true;
+                    }
+                }
                 "up" => {
                     if let Some(sc) = self.scene_manager.active_scene_mut() {
                         sc.move_up(id);

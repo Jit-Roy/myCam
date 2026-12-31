@@ -199,13 +199,6 @@ impl BrowserPropertiesDialog {
                                     custom_css: self.css_edit.clone(),
                                 };
                             }
-                            if ui
-                                .add_sized(Vec2::new(88.0, 30.0), theme::dark_button("Cancel"))
-                                .clicked()
-                            {
-                                still_open = false;
-                                action = BrowserPropertiesAction::Cancel;
-                            }
                         });
                     });
             });

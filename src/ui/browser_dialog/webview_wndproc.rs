@@ -19,18 +19,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowTextLengthW, GetWindowTextW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION,
     HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IsZoomed, LoadCursorW,
     NCCALCSIZE_PARAMS, PostMessageW, SW_MAXIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE, WM_CREATE,
+    SWP_NOCOPYBITS, SWP_NOZORDER, SetCursor, SetWindowPos, ShowWindow, WM_CHAR, WM_CLOSE,
+    WM_CREATE,
     WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCPAINT,
-    WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDPROC,
+    WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDPROC,
 };
 use windows_core::PCWSTR;
 
-use super::interact::WM_APP_CMD;
+use super::interact::{IDT_ACK_TIMER, IDT_METER_TIMER, WM_APP_ACK, WM_APP_CMD};
+use super::poll_webview_audio_meter;
 use super::webview_host::{
-    TITLEBAR_H, WebViewHostState, addr_bar_outer_rect, header_button_rects, layout_host_children,
-    process_pending_cmds,
+    WebViewHostState, addr_bar_outer_rect, flush_screencast_ack, header_button_rects,
+    layout_host_children, process_pending_cmds, sync_screencast_state,
 };
+use super::TITLEBAR_H;
 
 pub const IDC_ADDR_EDIT: usize = 101;
 pub const IDC_RELOAD_BTN: usize = 102;
@@ -268,6 +271,18 @@ pub unsafe extern "system" fn webview_wndproc(
                 process_pending_cmds(state_ptr);
                 LRESULT(0)
             }
+            WM_APP_ACK if !state_ptr.is_null() => {
+                flush_screencast_ack(state_ptr);
+                LRESULT(0)
+            }
+            WM_TIMER if !state_ptr.is_null() && wparam.0 == IDT_ACK_TIMER => {
+                flush_screencast_ack(state_ptr);
+                LRESULT(0)
+            }
+            WM_TIMER if !state_ptr.is_null() && wparam.0 == IDT_METER_TIMER => {
+                poll_webview_audio_meter(state_ptr);
+                LRESULT(0)
+            }
             WM_SIZE if !state_ptr.is_null() => {
                 layout_host_children(state_ptr);
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -289,10 +304,14 @@ pub unsafe extern "system" fn webview_wndproc(
                     -16000,
                     st.render_w.max(100),
                     st.render_h.max(100),
-                    SWP_NOZORDER | SWP_NOACTIVATE,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS,
                 );
                 let _ = ShowWindow(st.hwnd, SW_SHOWNOACTIVATE);
                 layout_host_children(state_ptr);
+                if let Some(ref ctrl) = st.controller {
+                    let _ = ctrl.NotifyParentWindowPositionChanged();
+                }
+                sync_screencast_state(st, true);
                 LRESULT(0)
             }
             WM_DESTROY => LRESULT(0),

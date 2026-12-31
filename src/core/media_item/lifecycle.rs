@@ -142,6 +142,8 @@ impl MediaItem {
                         seek_req_ms: AtomicI64::new(-1),
                         device_id: Mutex::new(self.audio_device.as_ref().map(|d| d.id.clone())),
                         device_changed: AtomicBool::new(false),
+                        peak_l_bits: AtomicU32::new(0),
+                        peak_r_bits: AtomicU32::new(0),
                     });
                     let video_shared = Arc::new(VideoWorkerShared {
                         latest_frame: Mutex::new(None),
@@ -235,6 +237,12 @@ impl MediaItem {
                 if !self.custom_css.is_empty() {
                     dlg.inject_css(&self.custom_css);
                 }
+                if self.is_muted {
+                    dlg.set_muted(true);
+                }
+                if (self.volume - 1.0).abs() > 0.001 {
+                    dlg.set_volume(self.volume);
+                }
                 self.browser_dialog = Some(dlg);
 
                 let mut rgba = vec![0u8; (nw * nh * 4) as usize];
@@ -261,6 +269,8 @@ impl MediaItem {
             self.is_looping,
             self.playback_speed,
             self.is_playing,
+            self.is_muted,
+            self.volume,
         );
 
         self.release_media_handles();
@@ -283,6 +293,8 @@ impl MediaItem {
         self.is_looping = saved.7;
         self.playback_speed = saved.8;
         self.is_playing = saved.9;
+        self.is_muted = saved.10;
+        self.volume = saved.11;
 
         let preserve = saved.2 > 0.0 && saved.3 > 0.0;
         self.load_media(self.canvas_w, self.canvas_h, preserve, true);

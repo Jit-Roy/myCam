@@ -75,6 +75,20 @@ impl FrameBuffer {
             bgr,
         }
     }
+
+    pub fn from_rgb(width: u32, height: u32, rgb: &[u8]) -> Self {
+        let px_count = (width * height) as usize;
+        let mut rgba = Vec::with_capacity(px_count * 4);
+        for chunk in rgb.chunks_exact(3).take(px_count) {
+            rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+        }
+        Self {
+            width,
+            height,
+            rgba,
+            bgr: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,12 +124,21 @@ pub struct MediaItemDict {
     pub browser_h: i32,
     #[serde(default)]
     pub custom_css: String,
+    #[serde(default)]
+    pub is_muted: bool,
+    #[serde(default = "default_one_f32")]
+    pub volume: f32,
+    #[serde(default)]
+    pub audio_device_desc: Option<String>,
 }
 
 fn default_true() -> bool {
     true
 }
 fn default_one() -> f64 {
+    1.0
+}
+fn default_one_f32() -> f32 {
     1.0
 }
 fn default_1280() -> i32 {
@@ -149,6 +172,8 @@ pub struct SharedAudioState {
     pub seek_req_ms: AtomicI64,
     pub device_id: Mutex<Option<String>>,
     pub device_changed: AtomicBool,
+    pub peak_l_bits: AtomicU32,
+    pub peak_r_bits: AtomicU32,
 }
 
 pub struct VideoWorkerShared {

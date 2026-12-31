@@ -226,6 +226,9 @@ impl AppCacheManager {
                 item.flip_v = it_data.flip_v;
                 item.visible = it_data.visible;
                 item.locked = it_data.locked;
+                item.is_muted = it_data.is_muted;
+                item.volume = it_data.volume.clamp(0.0, 1.0);
+                item.pending_audio_device_desc = it_data.audio_device_desc.clone();
                 item.preserve_transform_on_load = true;
 
                 if let Some(sc) = scene_manager.scenes.get_mut(&sc_name) {

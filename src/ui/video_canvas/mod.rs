@@ -4,8 +4,8 @@ pub mod painter;
 use std::collections::HashMap;
 
 use eframe::egui::{
-    self, Color32, ColorImage, Context, CursorIcon, Pos2, Sense, Stroke, TextureHandle,
-    TextureOptions, Ui, pos2, vec2,
+    self, Color32, ColorImage, Context, CursorIcon, Pos2, Sense, TextureHandle, TextureOptions,
+    Ui, vec2,
 };
 
 use crate::core::media_item::FrameBuffer;
@@ -332,23 +332,6 @@ impl VideoCanvas {
         {
             let active_painter = painter.with_clip_rect(active_rect);
             active_painter.rect_filled(active_rect, 0.0, Palette::CANVAS_ACTIVE_BG);
-            let ch_stroke = Stroke::new(1.0, Palette::CANVAS_CROSSHAIR);
-            painter::draw_dashed_line(
-                &active_painter,
-                pos2(active_rect.center().x, active_rect.min.y),
-                pos2(active_rect.center().x, active_rect.max.y),
-                ch_stroke,
-                4.0,
-                4.0,
-            );
-            painter::draw_dashed_line(
-                &active_painter,
-                pos2(active_rect.min.x, active_rect.center().y),
-                pos2(active_rect.max.x, active_rect.center().y),
-                ch_stroke,
-                4.0,
-                4.0,
-            );
         }
 
         let ctx = ui.ctx().clone();
@@ -364,7 +347,7 @@ impl VideoCanvas {
                 &mut out,
             );
 
-            let mut layer_draw_list: Vec<([Pos2; 4], egui::TextureId, bool, bool)> =
+            let mut layer_draw_list: Vec<(u64, [Pos2; 4], egui::TextureId, bool, bool)> =
                 Vec::with_capacity(sc.items.len());
             for item in &sc.items {
                 if !item.visible {
@@ -381,24 +364,31 @@ impl VideoCanvas {
                         item.height,
                         item.rotation,
                     );
-                    layer_draw_list.push((corners, tex.id(), item.flip_h, item.flip_v));
+                    layer_draw_list.push((item.id, corners, tex.id(), item.flip_h, item.flip_v));
                 }
             }
 
-            let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 90);
-            for &(corners, tex_id, flip_h, flip_v) in &layer_draw_list {
-                for strip in painter::outer_strips(widget_rect, active_rect) {
-                    if strip.is_positive() {
-                        painter.with_clip_rect(strip).add(painter::build_textured_quad(
-                            corners, tex_id, flip_h, flip_v, dim,
-                        ));
+            // Match OBS Studio: only show out-of-bounds overflow ghost & diagonal hatch for the
+            // actively selected source; clicking empty space deselects and leaves empty margin clean.
+            if let Some(sel_id) = self.selected_item_id {
+                let dim = Color32::from_rgba_unmultiplied(255, 255, 255, 90);
+                for &(id, corners, tex_id, flip_h, flip_v) in &layer_draw_list {
+                    if id != sel_id {
+                        continue;
                     }
+                    for strip in painter::outer_strips(widget_rect, active_rect) {
+                        if strip.is_positive() {
+                            painter.with_clip_rect(strip).add(painter::build_textured_quad(
+                                corners, tex_id, flip_h, flip_v, dim,
+                            ));
+                        }
+                    }
+                    painter::paint_overflow_layer_stripes(&painter, widget_rect, active_rect, corners);
                 }
-                painter::paint_overflow_layer_stripes(&painter, widget_rect, active_rect, corners);
             }
 
             let active_painter = painter.with_clip_rect(active_rect);
-            for &(corners, tex_id, flip_h, flip_v) in &layer_draw_list {
+            for &(_, corners, tex_id, flip_h, flip_v) in &layer_draw_list {
                 active_painter.add(painter::build_textured_quad(
                     corners,
                     tex_id,

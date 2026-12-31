@@ -221,13 +221,19 @@ pub fn apply_obsidian_theme(ctx: &Context) {
     style.visuals = visuals;
     style.spacing.item_spacing = Vec2::new(6.0, 6.0);
     style.spacing.button_padding = Vec2::new(8.0, 4.0);
+    style.spacing.menu_margin = Margin::same(6);
+    style.spacing.menu_spacing = 2.0;
     style.spacing.interact_size = Vec2::new(26.0, 26.0);
     style.spacing.scroll = ScrollStyle {
         floating: false,
-        bar_width: 7.0,
+        bar_width: 6.0,
         handle_min_length: 20.0,
-        bar_inner_margin: 2.0,
+        bar_inner_margin: 4.0,
         bar_outer_margin: 1.0,
+        foreground_color: true,
+        dormant_handle_opacity: 0.85,
+        active_handle_opacity: 0.95,
+        interact_handle_opacity: 1.0,
         ..ScrollStyle::solid()
     };
 
@@ -788,4 +794,99 @@ pub fn dialog_titlebar(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Resp
 pub fn with_align_left_layout<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.with_layout(egui::Layout::left_to_right(Align::Center), add_contents)
         .inner
+}
+
+/// Applies uniform Obsidian Monochrome width and row spacing inside a popup context menu.
+pub fn configure_context_menu(ui: &mut egui::Ui) {
+    ui.set_min_width(236.0);
+    ui.set_max_width(236.0);
+    ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+}
+
+/// Renders an obsidian context menu item with consistent left/right padding, optional 14px SVG icon,
+/// full-width rounded hover highlight, and optional right-aligned dimmed keyboard shortcut hint.
+pub fn context_menu_item(
+    ui: &mut egui::Ui,
+    icon: Option<(egui::TextureId, Vec2)>,
+    label: &str,
+    shortcut: Option<&str>,
+) -> egui::Response {
+    let w = ui.available_width().max(220.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let hovered = response.hovered();
+        let pressed = response.is_pointer_button_down_on();
+        let painter = ui.painter();
+
+        if pressed {
+            painter.rect_filled(rect, CornerRadius::same(4), Palette::SURFACE_PRIMARY_BTN);
+        } else if hovered {
+            painter.rect_filled(rect, CornerRadius::same(4), Color32::from_rgb(0x22, 0x22, 0x22));
+        }
+
+        if let Some((tex, sz)) = icon {
+            let icon_tint = if hovered {
+                Palette::TEXT_WHITE
+            } else {
+                Palette::TEXT_SECONDARY
+            };
+            let icon_rect = egui::Rect::from_min_size(
+                egui::pos2(rect.min.x + 12.0, rect.center().y - sz.y * 0.5),
+                sz,
+            );
+            painter.image(
+                tex,
+                icon_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                icon_tint,
+            );
+        }
+
+        let text_col = if hovered {
+            Palette::TEXT_WHITE
+        } else {
+            Palette::TEXT_PRIMARY
+        };
+        painter.text(
+            egui::pos2(rect.min.x + 34.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            FontId::new(12.5, FontFamily::Proportional),
+            text_col,
+        );
+
+        if let Some(sc) = shortcut {
+            let sc_col = if hovered {
+                Palette::TEXT_SECONDARY
+            } else {
+                Palette::TEXT_DIM
+            };
+            painter.text(
+                egui::pos2(rect.max.x - 12.0, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                sc,
+                FontId::new(11.5, FontFamily::Proportional),
+                sc_col,
+            );
+        }
+    }
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Renders a subtle 1px horizontal divider inside an obsidian context menu.
+pub fn context_menu_separator(ui: &mut egui::Ui) {
+    let w = ui.available_width().max(220.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 9.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = rect.center().y;
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.min.x + 8.0, y),
+                egui::pos2(rect.max.x - 8.0, y),
+            ],
+            Stroke::new(1.0, Color32::from_rgb(0x20, 0x20, 0x20)),
+        );
+    }
 }

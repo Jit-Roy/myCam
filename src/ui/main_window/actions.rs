@@ -43,6 +43,14 @@ impl MyCamApp {
 
     pub fn toggle_virtual_camera(&mut self) {
         self.is_live = !self.is_live;
+        let live = self.is_live;
+        if let Some(sc) = self.scene_manager.active_scene_mut() {
+            for item in &mut sc.items {
+                if item.item_type == ItemType::Browser {
+                    item.set_browser_live_mode(live);
+                }
+            }
+        }
         if self.config.enable_vcam_ipc {
             if self.is_live {
                 if self.vcam_writer.is_none() {
@@ -343,6 +351,7 @@ impl MyCamApp {
             false,
         );
         item.ensure_loaded(true);
+        item.set_browser_live_mode(self.is_live);
         let id = item.id;
         if let Some(sc) = self.scene_manager.active_scene_mut() {
             sc.add_item(item);
@@ -514,7 +523,20 @@ impl MyCamApp {
                 {
                     for sc in self.scene_manager.scenes.values_mut() {
                         for item in &mut sc.items {
-                            item.set_audio_device(selected_dev.clone());
+                            if !matches!(item.item_type, ItemType::Video | ItemType::Browser) {
+                                continue;
+                            }
+                            if let Some(ref wanted_desc) = item.pending_audio_device_desc {
+                                let resolved = self
+                                    .audio_devices
+                                    .iter()
+                                    .find(|d| d.description == *wanted_desc)
+                                    .cloned()
+                                    .unwrap_or_else(|| selected_dev.clone());
+                                item.set_audio_device(resolved);
+                            } else if item.audio_device.is_none() {
+                                item.set_audio_device(selected_dev.clone());
+                            }
                         }
                     }
                 }
