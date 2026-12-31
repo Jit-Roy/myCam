@@ -1,15 +1,16 @@
-//! Media Source Manager (1:1 port of core/media_source.py)
-//! Handles Windows audio output device enumeration (MMDevice/WASAPI) and unified media helper APIs.
-
-use std::path::Path;
+//! Media Source Helpers
+//! Handles Windows audio output device enumeration (MMDevice/WASAPI) and supported extensions.
 
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
     DEVICE_STATE_ACTIVE, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
 };
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, STGM_READ};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+    STGM_READ,
+};
 
-/// Describes a Windows audio output endpoint (equivalent to PySide6.QtMultimedia.QAudioDevice).
+/// Describes a Windows audio output endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AudioDeviceInfo {
     pub id: String,
@@ -41,41 +42,13 @@ impl AudioDeviceInfo {
 pub const PHOTO_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "webp", "gif", "tiff"];
 pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v", "ts"];
 
-pub struct MediaSource {
-    pub current_path: Option<String>,
-    pub media_type: String,
-    pub is_looping: bool,
-    pub is_paused: bool,
-    pub video_fps: f64,
-    pub video_total_frames: i64,
-    pub total_duration_ms: i64,
-    pub audio_device: Option<AudioDeviceInfo>,
-    pub volume: f32,
-    pub muted: bool,
-}
-
-impl Default for MediaSource {
-    fn default() -> Self {
-        Self {
-            current_path: None,
-            media_type: "none".to_string(),
-            is_looping: true,
-            is_paused: false,
-            video_fps: 30.0,
-            video_total_frames: 0,
-            total_duration_ms: 0,
-            audio_device: Self::find_preferred_audio_device(),
-            volume: 1.0,
-            muted: false,
-        }
-    }
-}
+pub struct MediaSource;
 
 unsafe fn read_device_info(dev: &IMMDevice, default_id: Option<&str>) -> Option<AudioDeviceInfo> {
     unsafe {
         let id_pwstr = dev.GetId().ok()?;
         let id = id_pwstr.to_string().unwrap_or_default();
-        windows::Win32::System::Com::CoTaskMemFree(Some(id_pwstr.0 as *const _));
+        CoTaskMemFree(Some(id_pwstr.0 as *const _));
 
         let store = dev.OpenPropertyStore(STGM_READ).ok()?;
         let prop = store.GetValue(&PKEY_Device_FriendlyName).ok()?;
@@ -89,61 +62,7 @@ unsafe fn read_device_info(dev: &IMMDevice, default_id: Option<&str>) -> Option<
 }
 
 impl MediaSource {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn load_file(&mut self, file_path: &str) -> bool {
-        let p = Path::new(file_path);
-        if !p.exists() {
-            eprintln!("[MediaSource] File not found: {file_path}");
-            return false;
-        }
-        let ext = p
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_lowercase())
-            .unwrap_or_default();
-        if PHOTO_EXTENSIONS.contains(&ext.as_str()) {
-            self.media_type = "photo".to_string();
-        } else {
-            self.media_type = "video".to_string();
-        }
-        self.current_path = Some(file_path.to_string());
-        self.is_paused = false;
-        true
-    }
-
-    pub fn play(&mut self) {
-        self.is_paused = false;
-    }
-
-    pub fn pause(&mut self) {
-        self.is_paused = true;
-    }
-
-    pub fn stop(&mut self) {
-        self.is_paused = true;
-    }
-
-    pub fn set_loop(&mut self, is_loop: bool) {
-        self.is_looping = is_loop;
-    }
-
-    pub fn set_audio_device(&mut self, device: AudioDeviceInfo) {
-        println!("[MediaSource] Audio output device set to: {}", device.description);
-        self.audio_device = Some(device);
-    }
-
-    pub fn set_volume(&mut self, volume: f32) {
-        self.volume = volume.clamp(0.0, 1.0);
-    }
-
-    pub fn set_muted(&mut self, muted: bool) {
-        self.muted = muted;
-    }
-
-    /// Enumerate all active Windows audio output render devices cleanly via MMDevice API.
+    /// Enumerate active Windows audio output render devices via MMDevice/WASAPI.
     pub fn get_audio_devices() -> Vec<AudioDeviceInfo> {
         let mut out = Vec::new();
         unsafe {
@@ -160,7 +79,7 @@ impl MediaSource {
                 .and_then(|d| {
                     let pw = d.GetId().ok()?;
                     let s = pw.to_string().ok();
-                    windows::Win32::System::Com::CoTaskMemFree(Some(pw.0 as *const _));
+                    CoTaskMemFree(Some(pw.0 as *const _));
                     s
                 });
 

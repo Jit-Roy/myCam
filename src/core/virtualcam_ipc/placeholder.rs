@@ -8,14 +8,7 @@ use super::colorspace::{bgr_to_nv12, fit_image_to_canvas};
 
 pub fn load_or_build_placeholder_nv12(width: u32, height: u32, frame_size: u32) -> Vec<u8> {
     let base_dir = get_base_dir();
-    let local_appdata = std::env::var("LOCALAPPDATA")
-        .or_else(|_| std::env::var("APPDATA"))
-        .unwrap_or_default();
-    let driver_dir = if !local_appdata.is_empty() {
-        Some(PathBuf::from(local_appdata).join("myCamStudio").join("driver"))
-    } else {
-        None
-    };
+    let driver_dir = Some(crate::core::app_cache::get_default_config_dir().join("driver"));
 
     let mut candidates = vec![base_dir.join("assets").join("driver").join("placeholder.png")];
     if let Some(ref dd) = driver_dir {

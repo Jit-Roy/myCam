@@ -194,12 +194,6 @@ impl MediaItem {
         v
     }
 
-    pub fn take_frame_dirty(&mut self) -> bool {
-        let v = self.frame_dirty;
-        self.frame_dirty = false;
-        v
-    }
-
     pub fn update_frame(&mut self) -> bool {
         if self.item_type != ItemType::Video || !self.media_loaded || self.is_missing || !self.is_playing {
             return false;

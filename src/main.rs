@@ -3,19 +3,23 @@
 use std::path::PathBuf;
 
 use eframe::egui::ViewportBuilder;
-use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
-use windows_core::PCWSTR;
 
 use mycam::core::app_cache::AppCacheManager;
 use mycam::ui::icon_provider::load_app_window_icon;
 use mycam::ui::main_window::{MyCamApp, MyCamAppConfig};
 
+#[cfg(target_os = "windows")]
 fn set_app_user_model_id() {
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+    use windows_core::PCWSTR;
     let app_id: Vec<u16> = "myCamStudio.myCam.1.0\0".encode_utf16().collect();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(PCWSTR(app_id.as_ptr()));
     }
 }
+
+#[cfg(not(target_os = "windows"))]
+fn set_app_user_model_id() {}
 
 fn install_crash_hook() {
     let default_hook = std::panic::take_hook();
@@ -115,7 +119,7 @@ fn main() -> eframe::Result<()> {
             AppCacheManager::ensure_window_on_screen(w.x, w.y, w.width, w.height);
         (Some(ax as f32), Some(ay as f32), aw as f32, ah as f32, w.is_maximized)
     } else {
-        (None, None, 1120.0, 740.0, false)
+        (None, None, 1120.0, 708.0, false)
     };
     if let Some((ow, oh)) = cfg.window_size_override {
         init_w = ow;
@@ -125,7 +129,6 @@ fn main() -> eframe::Result<()> {
 
     let mut viewport = ViewportBuilder::default()
         .with_title("myCam - Virtual Camera Studio")
-        .with_decorations(false)
         .with_inner_size([init_w.max(760.0), init_h.max(520.0)])
         .with_min_inner_size([760.0, 520.0])
         .with_maximized(init_max);

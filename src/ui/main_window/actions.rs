@@ -370,6 +370,8 @@ impl MyCamApp {
         if let Some(name) = self.scene_manager.active_scene_name.clone() {
             self.scene_manager.remove_scene(&name);
         }
+        self.video_canvas
+            .prune_unused_textures(self.scene_manager.active_scene());
         self.video_canvas.selected_item_id = self
             .scene_manager
             .active_scene()
@@ -380,6 +382,8 @@ impl MyCamApp {
 
     pub fn switch_scene(&mut self, name: &str) {
         if self.scene_manager.set_active_scene(name, self.is_all_playing) {
+            self.video_canvas
+                .prune_unused_textures(self.scene_manager.active_scene());
             self.video_canvas.selected_item_id = self
                 .scene_manager
                 .active_scene()
@@ -499,6 +503,8 @@ impl MyCamApp {
                 self.video_canvas.selected_item_id = sc.items.last().map(|i| i.id);
             }
         }
+        self.video_canvas
+            .prune_unused_textures(self.scene_manager.active_scene());
         self.sync_transform_from_selection();
     }
 

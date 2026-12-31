@@ -5,9 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::{LPARAM, RECT};
-use windows_core::BOOL;
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
 
 use crate::core::camera_cloak::CameraCloak;
 use crate::core::media_item::{ItemType, MediaItem};
@@ -262,6 +259,12 @@ impl AppCacheManager {
 
     /// EnsureWindowOnScreen validation matching Qt availableGeometry intersection check.
     pub fn ensure_window_on_screen(mut x: i32, mut y: i32, mut w: i32, mut h: i32) -> (i32, i32, i32, i32) {
+        use windows::Win32::Foundation::{LPARAM, RECT};
+        use windows::Win32::Graphics::Gdi::{
+            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+        };
+        use windows_core::BOOL;
+
         w = w.max(960);
         h = h.max(620);
 

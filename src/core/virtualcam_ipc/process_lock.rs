@@ -1,23 +1,9 @@
-use std::ffi::c_void;
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
-use std::process::Command;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-};
-use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
-    TerminateProcess,
-};
-use windows::core::{PCWSTR, PWSTR};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
+#[cfg(target_os = "windows")]
 pub fn to_wide_null(s: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
     std::ffi::OsStr::new(s)
         .encode_wide()
         .chain(std::iter::once(0))
@@ -28,8 +14,22 @@ pub fn to_wide_null(s: &str) -> Vec<u16> {
 pub fn release_stale_camera_locks() {
     #[cfg(target_os = "windows")]
     unsafe {
+        use std::ffi::c_void;
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        };
         use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ,
+            TerminateProcess,
+        };
+        use windows::core::{PCWSTR, PWSTR};
 
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let my_pid = std::process::id();
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return;
@@ -130,11 +130,11 @@ pub fn release_stale_camera_locks() {
 
 /// Sync format config file %APPDATA%\obs-virtualcam.txt used by mycam-module64.dll.
 pub fn sync_vcam_config(width: u32, height: u32, fps: u32) {
+    let interval = 10_000_000u64 / (fps.max(1) as u64);
     if let Ok(appdata) = std::env::var("APPDATA")
         && !appdata.is_empty()
     {
         let cfg_path = PathBuf::from(appdata).join("obs-virtualcam.txt");
-        let interval = 10_000_000u64 / (fps.max(1) as u64);
         if let Err(e) = fs::write(&cfg_path, format!("{width}x{height}x{interval}\n")) {
             eprintln!("[VirtualCam] Failed to sync config file: {e}");
         }

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui::{self,
-    Align, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Margin, Sense, Stroke, Style, TextStyle, Vec2, Visuals,
 };
 use eframe::egui::style::{ScrollStyle, Selection, WidgetVisuals, Widgets};
@@ -59,13 +59,11 @@ impl Palette {
     pub const STATUS_MISSING_TEXT: Color32 = Color32::from_rgb(0x9a, 0x9a, 0x9a);
 
     pub const CLOSE_HOVER_BG: Color32 = Color32::from_rgb(0xe8, 0x11, 0x23);
-    pub const CAPTION_HOVER_BG: Color32 = Color32::from_rgb(0x24, 0x24, 0x24);
 
     pub const LIST_SEL_BG: Color32 = Color32::from_rgb(0x25, 0x25, 0x25);
     pub const LIST_HOVER_BG: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 
     pub const CANVAS_ACTIVE_BG: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
-    pub const CANVAS_CROSSHAIR: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
     pub const CANVAS_BORDER_INNER: Color32 = Color32::from_rgb(0x2e, 0x2e, 0x2e);
     pub const CANVAS_BORDER_OUTER: Color32 = Color32::from_rgb(0x2a, 0x2c, 0x3a);
     pub const CANVAS_CORNER_BRACKET: Color32 = Color32::from_rgb(0x8c, 0x90, 0xa2);
@@ -729,24 +727,6 @@ pub fn styled_combo_with_popup_width(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-pub fn dialog_close_button(ui: &mut egui::Ui, desired_size: Vec2) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(desired_size, Sense::click());
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::ZERO, Palette::CLOSE_HOVER_BG);
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "\u{E8BB}",
-            FontId::new(10.0, win_icons_family()),
-            Palette::TEXT_WHITE,
-        );
-    }
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// Renders a modal titlebar flush to the top and right edges of the dialog frame.
 /// Returns the close button response so callers can close/cancel on click.
 pub fn dialog_titlebar(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Response {
@@ -809,11 +789,6 @@ pub fn dialog_titlebar(ui: &mut egui::Ui, title: &str, width: f32) -> egui::Resp
         .rect_filled(div_rect, CornerRadius::ZERO, Palette::TITLEBAR_BORDER);
 
     close_resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub fn with_align_left_layout<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.with_layout(egui::Layout::left_to_right(Align::Center), add_contents)
-        .inner
 }
 
 /// Applies uniform Obsidian Monochrome width and row spacing inside a popup context menu.

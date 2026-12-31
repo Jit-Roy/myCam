@@ -10,15 +10,13 @@ use windows::core::PCWSTR;
 
 use super::types::{FrameBuffer, to_wide_null};
 
-/// Renders centered crisp placeholder text onto a pure black frame using Win32 GDI
-/// (exact visual parity with Python OpenCV centered placeholder frame).
+/// Renders centered crisp placeholder text onto a pure black frame using Win32 GDI.
 pub fn render_placeholder_frame(text: &str, w: u32, h: u32) -> FrameBuffer {
     let mut rgba = vec![0u8; (w * h * 4) as usize];
     for px in rgba.chunks_exact_mut(4) {
         px[3] = 255;
     }
 
-    #[cfg(target_os = "windows")]
     unsafe {
         if let hdc = CreateCompatibleDC(None)
             && !hdc.is_invalid()

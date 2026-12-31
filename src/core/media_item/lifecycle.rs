@@ -5,12 +5,110 @@ use std::sync::{Arc, Mutex};
 use crate::ui::browser_dialog::BrowserInteractDialog;
 
 use super::MediaItem;
-use super::mf_decoder::{open_video_reader, read_next_video_frame, spawn_video_thread};
 use super::placeholder::render_placeholder_frame;
 use super::types::{
     ActiveVideoHandles, FrameBuffer, ItemType, MediaStatus, SharedAudioState, VideoWorkerShared,
 };
-use super::wasapi_audio::spawn_audio_thread;
+
+fn start_platform_video_backend(
+    file_path: &str,
+    init_ms: i64,
+    playback_speed: f64,
+    should_play: bool,
+    is_looping: bool,
+    is_muted: bool,
+    volume: f32,
+    device_id: Option<String>,
+) -> Option<(u32, u32, f64, i64, Option<FrameBuffer>, i64, ActiveVideoHandles)> {
+    use super::mf_decoder::{open_video_reader, read_next_video_frame, spawn_video_thread};
+    use super::wasapi_audio::spawn_audio_thread;
+
+    let (reader, w, h, fps, duration_ms, default_stride) =
+        unsafe { open_video_reader(file_path, init_ms) }?;
+
+    let mut init_pts = init_ms;
+    let mut initial_fb = None;
+    if let Ok(Some((fb, pts))) = unsafe { read_next_video_frame(&reader, w, h, default_stride) } {
+        initial_fb = Some(fb);
+        if init_ms > 0 {
+            init_pts = pts.max(init_ms);
+        }
+    }
+    drop(reader);
+
+    let (video_shared, audio_shared) = create_shared_video_audio_state(
+        init_pts,
+        playback_speed,
+        should_play,
+        is_looping,
+        is_muted,
+        volume,
+        device_id,
+    );
+
+    let audio_thread = spawn_audio_thread(file_path.to_string(), Arc::clone(&audio_shared), init_pts);
+    let video_thread = spawn_video_thread(
+        file_path.to_string(),
+        Arc::clone(&video_shared),
+        Arc::clone(&audio_shared),
+        init_pts,
+        fps,
+    );
+
+    Some((
+        w,
+        h,
+        fps,
+        duration_ms,
+        initial_fb,
+        init_pts,
+        ActiveVideoHandles {
+            video_shared,
+            audio_shared,
+            video_thread: Some(video_thread),
+            audio_thread: Some(audio_thread),
+            last_consumed_seq: 0,
+        },
+    ))
+}
+
+fn create_shared_video_audio_state(
+    init_pts: i64,
+    playback_speed: f64,
+    should_play: bool,
+    is_looping: bool,
+    is_muted: bool,
+    volume: f32,
+    device_id: Option<String>,
+) -> (Arc<VideoWorkerShared>, Arc<SharedAudioState>) {
+    let audio_shared = Arc::new(SharedAudioState {
+        speed_bits: AtomicU64::new(playback_speed.to_bits()),
+        is_playing: AtomicBool::new(should_play),
+        is_looping: AtomicBool::new(is_looping),
+        is_muted: AtomicBool::new(is_muted),
+        volume_bits: AtomicU32::new(volume.to_bits()),
+        audio_pos_ms: AtomicI64::new(init_pts),
+        audio_clock_active: AtomicBool::new(false),
+        stop_flag: AtomicBool::new(false),
+        seek_req_ms: AtomicI64::new(-1),
+        device_id: Mutex::new(device_id),
+        device_changed: AtomicBool::new(false),
+        peak_l_bits: AtomicU32::new(0),
+        peak_r_bits: AtomicU32::new(0),
+    });
+    let video_shared = Arc::new(VideoWorkerShared {
+        latest_frame: Mutex::new(None),
+        frame_seq: AtomicU64::new(0),
+        current_time_ms: AtomicI64::new(init_pts),
+        is_playing: AtomicBool::new(should_play),
+        is_looping: AtomicBool::new(is_looping),
+        speed_bits: AtomicU64::new(playback_speed.to_bits()),
+        seek_req_ms: AtomicI64::new(-1),
+        stop_flag: AtomicBool::new(false),
+        file_deleted: AtomicBool::new(false),
+    });
+    (video_shared, audio_shared)
+}
 
 impl MediaItem {
     pub(crate) fn release_media_handles(&mut self) {
@@ -97,9 +195,20 @@ impl MediaItem {
                 self.release_media_handles();
                 let exists = Path::new(&self.file_path).exists();
                 let init_ms = self.pending_time_ms;
+                let should_play = self.is_playing && autoplay;
+                let dev_id = self.audio_device.as_ref().map(|d| d.id.clone());
                 if exists
-                    && let Some((reader, w, h, fps, duration_ms, default_stride)) =
-                        unsafe { open_video_reader(&self.file_path, init_ms) }
+                    && let Some((w, h, fps, duration_ms, initial_fb, _init_pts, handles)) =
+                        start_platform_video_backend(
+                            &self.file_path,
+                            init_ms,
+                            self.playback_speed,
+                            should_play,
+                            self.is_looping,
+                            self.is_muted,
+                            self.volume,
+                            dev_id,
+                        )
                 {
                     self.is_missing = false;
                     self.media_status = MediaStatus::Loaded;
@@ -117,66 +226,10 @@ impl MediaItem {
                         self.pos_x = (canvas_w as f64 - self.width) / 2.0;
                         self.pos_y = (canvas_h as f64 - self.height) / 2.0;
                     }
-
-                    let mut init_pts = init_ms;
-                    if let Ok(Some((fb, pts))) =
-                        unsafe { read_next_video_frame(&reader, w, h, default_stride) }
-                    {
+                    if let Some(fb) = initial_fb {
                         self.current_frame = Some(Arc::new(fb));
-                        if init_ms > 0 {
-                            init_pts = pts.max(init_ms);
-                        }
                     }
-                    drop(reader);
-
-                    let should_play = self.is_playing && autoplay;
-                    let audio_shared = Arc::new(SharedAudioState {
-                        speed_bits: AtomicU64::new(self.playback_speed.to_bits()),
-                        is_playing: AtomicBool::new(should_play),
-                        is_looping: AtomicBool::new(self.is_looping),
-                        is_muted: AtomicBool::new(self.is_muted),
-                        volume_bits: AtomicU32::new(self.volume.to_bits()),
-                        audio_pos_ms: AtomicI64::new(init_pts),
-                        audio_clock_active: AtomicBool::new(false),
-                        stop_flag: AtomicBool::new(false),
-                        seek_req_ms: AtomicI64::new(-1),
-                        device_id: Mutex::new(self.audio_device.as_ref().map(|d| d.id.clone())),
-                        device_changed: AtomicBool::new(false),
-                        peak_l_bits: AtomicU32::new(0),
-                        peak_r_bits: AtomicU32::new(0),
-                    });
-                    let video_shared = Arc::new(VideoWorkerShared {
-                        latest_frame: Mutex::new(None),
-                        frame_seq: AtomicU64::new(0),
-                        current_time_ms: AtomicI64::new(init_pts),
-                        is_playing: AtomicBool::new(should_play),
-                        is_looping: AtomicBool::new(self.is_looping),
-                        speed_bits: AtomicU64::new(self.playback_speed.to_bits()),
-                        seek_req_ms: AtomicI64::new(-1),
-                        stop_flag: AtomicBool::new(false),
-                        file_deleted: AtomicBool::new(false),
-                    });
-
-                    let audio_thread = spawn_audio_thread(
-                        self.file_path.clone(),
-                        Arc::clone(&audio_shared),
-                        init_pts,
-                    );
-                    let video_thread = spawn_video_thread(
-                        self.file_path.clone(),
-                        Arc::clone(&video_shared),
-                        Arc::clone(&audio_shared),
-                        init_pts,
-                        fps,
-                    );
-
-                    self.active_handles = Some(ActiveVideoHandles {
-                        video_shared,
-                        audio_shared,
-                        video_thread: Some(video_thread),
-                        audio_thread: Some(audio_thread),
-                        last_consumed_seq: 0,
-                    });
+                    self.active_handles = Some(handles);
                     self.pending_time_ms = 0;
                 } else {
                     self.total_frames = 0;

@@ -8,7 +8,6 @@ pub mod pump;
 pub use pump::{PumpLayer, PumpLayerSource, VcamPump, VcamSceneSnapshot};
 
 use std::ffi::c_void;
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -65,8 +64,6 @@ pub struct MyCamWriter {
     pub buf_offsets: [u32; 3],
     inner: Mutex<WriterInner>,
 }
-
-pub type OBSVirtualCamWriter = MyCamWriter;
 
 impl MyCamWriter {
     pub fn new(width: u32, height: u32, fps: u32) -> Self {
@@ -427,9 +424,4 @@ impl Drop for MyCamWriter {
     fn drop(&mut self) {
         self.stop();
     }
-}
-
-/// Checks if a file path uses a supported video or photo extension.
-pub fn is_valid_existing_file(p: &Path) -> bool {
-    p.is_file()
 }

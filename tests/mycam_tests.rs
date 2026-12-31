@@ -221,7 +221,7 @@ fn step_app_frames(ctx: &egui::Context, app: &mut MyCamApp, count: usize) {
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
-            egui::vec2(1120.0, 740.0),
+            egui::vec2(1120.0, 708.0),
         ));
         let mut out = ctx.run_ui(raw, |ui| {
             app.render_ui(ui);
@@ -249,10 +249,6 @@ fn test_ui_full_layout_buttons_placing_and_missing_state() {
 
     // Verify all core UI elements & button labels rendered with positive non-zero geometry
     let expected_widgets = [
-        "titlebar",
-        "titlebar_min_btn",
-        "titlebar_max_btn",
-        "titlebar_close_btn",
         "status_badge",
         "controls_panel",
         "vcam_toggle_btn",
